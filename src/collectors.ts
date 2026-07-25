@@ -10,7 +10,7 @@ export type CollectionResult =
 
 const TEMPORARY_PAGE_TIMEOUT_MS: Record<ProviderId, number> = {
   claude: 30_000,
-  chatgpt: 30_000,
+  chatgpt: 10_000,
   cursor: 90_000,
 };
 const TEMPORARY_PAGE_POLL_MS = 500;
@@ -73,7 +73,8 @@ async function fromTemporaryPage(
   const tab = await chrome.tabs.create({ url: providerUsageUrl(provider), active: needsVisiblePage });
   if (!tab.id) return undefined;
   await trackTempTab(tab.id);
-  const deadline = Date.now() + TEMPORARY_PAGE_TIMEOUT_MS[provider];
+  const timeoutMs = TEMPORARY_PAGE_TIMEOUT_MS[provider];
+  const deadline = Date.now() + timeoutMs;
   try {
     while (Date.now() < deadline) {
       try {
@@ -84,7 +85,10 @@ async function fromTemporaryPage(
       }
       await wait(TEMPORARY_PAGE_POLL_MS);
     }
-    return undefined;
+    return {
+      kind: "retryable_error",
+      message: `Timed out after ${timeoutMs / 1_000}s waiting for ${PROVIDERS[provider].name} usage to load.`,
+    };
   } finally {
     try {
       await chrome.tabs.remove(tab.id);

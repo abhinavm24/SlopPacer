@@ -131,6 +131,32 @@ describe("page collectors", () => {
     expect(sendMessage.mock.calls[0]?.[0]).toBe(2);
   });
 
+  it("times out ChatGPT collection after 10 seconds and closes the tab", async () => {
+    vi.useFakeTimers();
+    const remove = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("chrome", {
+      ...sessionChrome(),
+      tabs: {
+        query: vi.fn().mockResolvedValue([]),
+        create: vi.fn().mockResolvedValue({ id: 55 }),
+        sendMessage: vi.fn().mockResolvedValue({
+          provider: "chatgpt", kind: "unavailable",
+        }),
+        remove,
+        update: vi.fn(),
+      },
+    });
+
+    const resultPromise = collectProvider("chatgpt", 2_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    await expect(resultPromise).resolves.toMatchObject({
+      kind: "retryable_error",
+      message: "Timed out after 10s waiting for ChatGPT usage to load.",
+    });
+    expect(remove).toHaveBeenCalledWith(55);
+  });
+
   it("tracks and removes temporary tabs", async () => {
     const sessionStorage: Record<string, unknown> = {};
     const remove = vi.fn().mockResolvedValue(undefined);
