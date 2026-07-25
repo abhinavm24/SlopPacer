@@ -238,11 +238,31 @@ describe("background import coordination", () => {
     });
   });
 
+  it("answers GET_STATE while a refresh still holds the serial queue", async () => {
+    const collectionCount = harness.collectProvider.mock.calls.length;
+    const activeRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+
+    const statePromise = sendMessage({ type: "GET_STATE" });
+    await expect(statePromise).resolves.toEqual(harness.importResult.state);
+
+    activeRefresh.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+  });
+
   it("serializes import between an active refresh and its queued visible refresh", async () => {
+    const collectionCount = harness.collectProvider.mock.calls.length;
     const activeRefresh = harness.controlNextRefresh();
     const imported = harness.controlNextImport();
     harness.getAlarmListener()({ name: "refresh-ai-usage" });
-    await vi.waitFor(() => expect(harness.collectProvider).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
 
     const queuedRefresh = sendMessage({ type: "REFRESH_ALL" });
     const importResponse = sendMessage({ type: "IMPORT_DATA", backup: {} });
@@ -253,13 +273,13 @@ describe("background import coordination", () => {
     await imported.started.promise;
     await flushWorkerTasks();
 
-    expect(harness.collectProvider).toHaveBeenCalledTimes(3);
+    expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
 
     imported.release.resolve(undefined);
     await expect(importResponse).resolves.toEqual(harness.importResult);
     await queuedRefresh;
 
-    expect(harness.collectProvider).toHaveBeenCalledTimes(6);
+    expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 6);
   });
 
   it("keeps refresh blocked across two serialized imports", async () => {
