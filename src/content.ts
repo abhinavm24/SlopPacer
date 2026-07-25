@@ -2,6 +2,9 @@ import { providerForHost, sendPageUsage } from "./content-helpers";
 import { parseUsagePage } from "./page-parser";
 import type { ContentMessage, PageUsageResult } from "./types";
 
+export const MUTATION_PUBLISH_DEBOUNCE_MS = 1_500;
+export const MIN_PUBLISH_INTERVAL_MS = 2_000;
+
 // Ask the background worker; content scripts cannot read chrome.storage.session.
 async function isCollectingActive(): Promise<boolean> {
   try {
@@ -30,6 +33,7 @@ chrome.runtime.onMessage.addListener((message: ContentMessage, _sender, sendResp
 });
 
 let lastResult = "";
+let lastPublishedAt = 0;
 
 export function publishUsageForTest(result: PageUsageResult): void {
   void sendPageUsage(result);
@@ -39,14 +43,27 @@ export async function runPublishForTest(): Promise<void> {
   await publish();
 }
 
+export function scheduleMutationPublishForTest(): void {
+  scheduleMutationPublish();
+}
+
 async function publish(): Promise<void> {
   if (await isCollectingActive()) return;
   const result = scrape();
   if (!result || result.kind === "unavailable") return;
   const serialized = JSON.stringify(result);
   if (serialized === lastResult) return;
+  if (Date.now() - lastPublishedAt < MIN_PUBLISH_INTERVAL_MS) return;
   lastResult = serialized;
+  lastPublishedAt = Date.now();
   void sendPageUsage(result);
+}
+
+function scheduleMutationPublish(): void {
+  if (typeof document === "undefined") return;
+  clearTimeout(Number(document.documentElement.dataset.aiUsageTimer));
+  const timer = window.setTimeout(() => { void publish(); }, MUTATION_PUBLISH_DEBOUNCE_MS);
+  document.documentElement.dataset.aiUsageTimer = String(timer);
 }
 
 setTimeout(() => { void publish(); }, 1500);
@@ -54,8 +71,6 @@ setTimeout(() => { void publish(); }, 5000);
 if (typeof document !== "undefined") {
   new MutationObserver(() => {
     if (typeof document === "undefined") return;
-    clearTimeout(Number(document.documentElement.dataset.aiUsageTimer));
-    const timer = window.setTimeout(() => { void publish(); }, 800);
-    document.documentElement.dataset.aiUsageTimer = String(timer);
+    scheduleMutationPublish();
   }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 }

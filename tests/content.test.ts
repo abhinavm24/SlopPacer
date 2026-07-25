@@ -161,6 +161,89 @@ describe("content publish", () => {
     expect(pageUsageCalls).toHaveLength(1);
   });
 
+  it("coalesces mutation-driven publishes behind a debounce window", async () => {
+    vi.useFakeTimers();
+    const sendMessage = vi.fn(async (message: { type: string }) => {
+      if (message.type === "GET_RUNTIME_STATUS") {
+        return { refreshInProgress: false, collectingActive: false };
+      }
+      return { ok: true };
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn() },
+      },
+    });
+    vi.stubGlobal("location", {
+      hostname: "claude.ai",
+      href: "https://claude.ai/settings/usage",
+    });
+    document.body.textContent = "$120.00 of $2,000.00 spent";
+    Object.defineProperty(document.body, "innerText", {
+      configurable: true,
+      value: "$120.00 of $2,000.00 spent",
+    });
+
+    vi.resetModules();
+    const { MUTATION_PUBLISH_DEBOUNCE_MS, scheduleMutationPublishForTest } = await import("../src/content");
+    scheduleMutationPublishForTest();
+    scheduleMutationPublishForTest();
+    scheduleMutationPublishForTest();
+    await vi.advanceTimersByTimeAsync(MUTATION_PUBLISH_DEBOUNCE_MS);
+
+    const pageUsageCalls = sendMessage.mock.calls.filter(
+      ([message]) => typeof message === "object" && message !== null && message.type === "PAGE_USAGE",
+    );
+    expect(pageUsageCalls).toHaveLength(1);
+  });
+
+  it("rate-limits publishes that arrive within the minimum interval", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-25T12:00:00.000Z"));
+    const sendMessage = vi.fn(async (message: { type: string }) => {
+      if (message.type === "GET_RUNTIME_STATUS") {
+        return { refreshInProgress: false, collectingActive: false };
+      }
+      return { ok: true };
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn() },
+      },
+    });
+    vi.stubGlobal("location", {
+      hostname: "claude.ai",
+      href: "https://claude.ai/settings/usage",
+    });
+    Object.defineProperty(document.body, "innerText", {
+      configurable: true,
+      value: "$120.00 of $2,000.00 spent",
+    });
+
+    vi.resetModules();
+    const { MIN_PUBLISH_INTERVAL_MS, runPublishForTest } = await import("../src/content");
+    const pageUsageCount = () => sendMessage.mock.calls.filter(
+      ([message]) => typeof message === "object" && message !== null && message.type === "PAGE_USAGE",
+    ).length;
+
+    await runPublishForTest();
+
+    document.body.textContent = "$130.00 of $2,000.00 spent";
+    Object.defineProperty(document.body, "innerText", {
+      configurable: true,
+      value: "$130.00 of $2,000.00 spent",
+    });
+    vi.setSystemTime(new Date("2026-07-25T12:00:01.000Z"));
+    await runPublishForTest();
+    expect(pageUsageCount()).toBe(1);
+
+    vi.setSystemTime(new Date(Date.parse("2026-07-25T12:00:00.000Z") + MIN_PUBLISH_INTERVAL_MS));
+    await runPublishForTest();
+    expect(pageUsageCount()).toBe(2);
+  });
+
   it("exposes publishUsageForTest for direct send retries", async () => {
     vi.useFakeTimers();
     const sendMessage = vi.fn()
