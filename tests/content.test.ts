@@ -86,11 +86,79 @@ describe("content publish", () => {
       href: "https://claude.ai/settings/usage",
     });
     document.body.textContent = "$120.00 of $2,000.00 spent";
+    Object.defineProperty(document.body, "innerText", {
+      configurable: true,
+      value: "$120.00 of $2,000.00 spent",
+    });
 
     const { runPublishForTest } = await import("../src/content");
     await runPublishForTest();
     expect(sendMessage).toHaveBeenCalledWith({ type: "GET_RUNTIME_STATUS" });
     expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "PAGE_USAGE" }));
+  });
+
+  it("does not publish when scraped usage is unavailable", async () => {
+    const sendMessage = vi.fn(async (message: { type: string }) => {
+      if (message.type === "GET_RUNTIME_STATUS") {
+        return { refreshInProgress: false, collectingActive: false };
+      }
+      return { ok: true };
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn() },
+      },
+    });
+    vi.stubGlobal("location", {
+      hostname: "claude.ai",
+      href: "https://claude.ai/settings/usage",
+    });
+    document.body.textContent = "Loading settings...";
+    Object.defineProperty(document.body, "innerText", {
+      configurable: true,
+      value: "Loading settings...",
+    });
+
+    vi.resetModules();
+    const { runPublishForTest } = await import("../src/content");
+    await runPublishForTest();
+
+    expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "PAGE_USAGE" }));
+  });
+
+  it("does not publish the same scraped result twice", async () => {
+    const sendMessage = vi.fn(async (message: { type: string }) => {
+      if (message.type === "GET_RUNTIME_STATUS") {
+        return { refreshInProgress: false, collectingActive: false };
+      }
+      return { ok: true };
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn() },
+      },
+    });
+    vi.stubGlobal("location", {
+      hostname: "claude.ai",
+      href: "https://claude.ai/settings/usage",
+    });
+    document.body.textContent = "$120.00 of $2,000.00 spent";
+    Object.defineProperty(document.body, "innerText", {
+      configurable: true,
+      value: "$120.00 of $2,000.00 spent",
+    });
+
+    vi.resetModules();
+    const { runPublishForTest } = await import("../src/content");
+    await runPublishForTest();
+    await runPublishForTest();
+
+    const pageUsageCalls = sendMessage.mock.calls.filter(
+      ([message]) => typeof message === "object" && message !== null && message.type === "PAGE_USAGE",
+    );
+    expect(pageUsageCalls).toHaveLength(1);
   });
 
   it("exposes publishUsageForTest for direct send retries", async () => {
