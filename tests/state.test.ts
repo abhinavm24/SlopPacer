@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../src/backup";
 import { normalizeUsd } from "../src/normalization";
-import { createInitialState, getState, recordSnapshot, restoreBackup, saveSettings } from "../src/state";
+import { createInitialState, getState, normalizeBudgetUsd, recordSnapshot, restoreBackup, saveSettings } from "../src/state";
+import * as backupModule from "../src/backup";
 
 describe("extension settings", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -30,6 +31,50 @@ describe("extension settings", () => {
 
     expect(state.settings.allowScheduledCursorFocus).toBe(true);
     expect(stored.settings.allowScheduledCursorFocus).toBe(true);
+  });
+
+  it("rejects NaN budgets in saveSettings", async () => {
+    let stored = createInitialState();
+    vi.stubGlobal("chrome", {
+      storage: {
+        local: {
+          get: vi.fn(async () => ({ aiUsageMeterState: stored })),
+          set: vi.fn(async ({ aiUsageMeterState }) => { stored = aiUsageMeterState; }),
+        },
+      },
+    });
+
+    await expect(saveSettings(
+      { claude: Number.NaN, chatgpt: 2_000, cursor: 2_000 },
+      13,
+      15,
+      false,
+    )).rejects.toThrow(/budget/i);
+  });
+
+  it("normalizes valid budgets", () => {
+    expect(normalizeBudgetUsd(0)).toBe(0);
+    expect(normalizeBudgetUsd(1_500)).toBe(1_500);
+    expect(() => normalizeBudgetUsd(Number.NaN)).toThrow(/budget/i);
+  });
+
+  it("resets invalid stored state with an explicit warning message", async () => {
+    let stored = createInitialState();
+    const set = vi.fn(async ({ aiUsageMeterState }) => { stored = aiUsageMeterState; });
+    vi.stubGlobal("chrome", {
+      storage: {
+        local: {
+          get: vi.fn(async () => ({ aiUsageMeterState: stored })),
+          set,
+        },
+      },
+    });
+    vi.spyOn(backupModule, "parseExtensionState").mockReturnValueOnce(undefined);
+
+    const state = await getState();
+
+    expect(state.providers.claude.message).toBe("Local data was reset because stored state was invalid.");
+    expect(set).toHaveBeenCalled();
   });
 
   it("defaults only a corrupt setting while preserving exportable state", async () => {
@@ -218,6 +263,20 @@ describe("recordSnapshot first capture", () => {
 
     expect(today.equivalentUsedUsd).toBeCloseTo(50);
     expect(state.providers.claude.history.reduce((sum, entry) => sum + entry.equivalentUsedUsd, 0)).toBeCloseTo(130);
+  });
+
+  it("does not record negative daily deltas when usage decreases", async () => {
+    stubStorage();
+    await recordSnapshot(
+      normalizeUsd("claude", 100, 2_000, "2026-07-05T09:00:00.000Z", "2026-07-01", "2026-07-31", "page"),
+    );
+    const state = await recordSnapshot(
+      normalizeUsd("claude", 80, 2_000, "2026-07-05T15:00:00.000Z", "2026-07-01", "2026-07-31", "page"),
+    );
+    const today = state.providers.claude.history.find((entry) => entry.date === "2026-07-05")!;
+
+    expect(today.equivalentUsedUsd).toBeGreaterThanOrEqual(0);
+    expect(today.equivalentUsedUsd).toBeCloseTo(0);
   });
 });
 

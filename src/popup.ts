@@ -28,6 +28,7 @@ const importButton = document.querySelector<HTMLButtonElement>("#import")!;
 const importFile = document.querySelector<HTMLInputElement>("#import-file")!;
 const resetButton = document.querySelector<HTMLButtonElement>("#reset")!;
 const dataStatus = document.querySelector<HTMLOutputElement>("#data-status")!;
+const REFRESH_BUSY_MESSAGE = "Refresh in progress — try again shortly.";
 let currentState: ExtensionState;
 let currentView: "overview" | "history" | "settings" | "howto" = "overview";
 let historyProvider: ProviderId = "claude";
@@ -141,6 +142,28 @@ function requireState(value: unknown): ExtensionState {
   return state;
 }
 
+async function isRefreshInProgress(): Promise<boolean> {
+  const status = await send({ type: "GET_RUNTIME_STATUS" });
+  return status.refreshInProgress;
+}
+
+async function ensureWritable(statusTarget: HTMLOutputElement): Promise<boolean> {
+  if (!(await isRefreshInProgress())) return true;
+  statusTarget.textContent = REFRESH_BUSY_MESSAGE;
+  statusTarget.classList.add("error");
+  return false;
+}
+
+function parseBudgetsFromForm(): Record<ProviderId, number> {
+  return Object.fromEntries(PROVIDER_IDS.map((provider) => {
+    const raw = Number((form.elements.namedItem(provider) as HTMLInputElement).value);
+    if (!Number.isFinite(raw) || raw < 0) {
+      throw new Error(`${PROVIDERS[provider].name} budget must be a non-negative number.`);
+    }
+    return [provider, raw];
+  })) as Record<ProviderId, number>;
+}
+
 function setDataControlsDisabled(disabled: boolean): void {
   exportButton.disabled = disabled;
   importButton.disabled = disabled;
@@ -173,6 +196,7 @@ async function importBackupFile(file: File): Promise<void> {
   setDataControlsDisabled(true);
   setDataStatus("");
   try {
+    if (!(await ensureWritable(dataStatus))) return;
     if (file.size > MAX_BACKUP_BYTES) {
       throw new Error("The selected backup is larger than 1 MiB.");
     }
@@ -248,6 +272,12 @@ function render(state: ExtensionState): void {
       updated.textContent = "Not updated";
     }
     identity.append(name, amount, updated);
+    if (provider.status === "auth_required" && snapshot) {
+      const stale = document.createElement("span");
+      stale.className = "provider-stale";
+      stale.textContent = "Last known value — sign in to refresh";
+      identity.append(stale);
+    }
     row.append(identity);
 
     if (snapshot) {
@@ -517,34 +547,46 @@ document.querySelector("#howto")?.addEventListener("click", () => showView("howt
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  const budgets = Object.fromEntries(PROVIDER_IDS.map((provider) => [
-    provider,
-    Number((form.elements.namedItem(provider) as HTMLInputElement).value),
-  ])) as Record<ProviderId, number>;
-  const retention = Number((form.elements.namedItem("retentionMonths") as HTMLInputElement).value);
-  const syncMinutes = Number((form.elements.namedItem("syncMinutes") as HTMLInputElement).value);
-  const allowScheduledCursorFocus = (form.elements.namedItem("allowScheduledCursorFocus") as HTMLInputElement).checked;
-  void send({
-    type: "SAVE_SETTINGS",
-    budgets,
-    retentionMonths: retention,
-    syncMinutes,
-    allowScheduledCursorFocus,
-  }).then((response) => {
-    const state = requireState(response);
-    render(state);
-    saveStatus.textContent = `Saved · every ${state.settings.syncMinutes} min`;
-  }).catch((error: unknown) => {
-    saveStatus.textContent = error instanceof Error
-      ? error.message
-      : "Slop Pacer could not save settings.";
-  });
+  saveStatus.classList.remove("error");
+  void (async () => {
+    if (!(await ensureWritable(saveStatus))) return;
+    let budgets: Record<ProviderId, number>;
+    try {
+      budgets = parseBudgetsFromForm();
+    } catch (error: unknown) {
+      saveStatus.textContent = error instanceof Error
+        ? error.message
+        : "Slop Pacer could not save settings.";
+      saveStatus.classList.add("error");
+      return;
+    }
+    const retention = Number((form.elements.namedItem("retentionMonths") as HTMLInputElement).value);
+    const syncMinutes = Number((form.elements.namedItem("syncMinutes") as HTMLInputElement).value);
+    const allowScheduledCursorFocus = (form.elements.namedItem("allowScheduledCursorFocus") as HTMLInputElement).checked;
+    send({
+      type: "SAVE_SETTINGS",
+      budgets,
+      retentionMonths: retention,
+      syncMinutes,
+      allowScheduledCursorFocus,
+    }).then((response) => {
+      const state = requireState(response);
+      render(state);
+      saveStatus.textContent = `Saved · every ${state.settings.syncMinutes} min`;
+    }).catch((error: unknown) => {
+      saveStatus.textContent = error instanceof Error
+        ? error.message
+        : "Slop Pacer could not save settings.";
+      saveStatus.classList.add("error");
+    });
+  })();
 });
 
 exportButton.addEventListener("click", async () => {
   setDataControlsDisabled(true);
   setDataStatus("");
   try {
+    if (!(await ensureWritable(dataStatus))) return;
     const response = await send({ type: "EXPORT_DATA" });
     const parsed = parseBackupValue(response);
     if (!parsed.ok) throw new Error("Slop Pacer could not export a backup.");
@@ -559,8 +601,11 @@ exportButton.addEventListener("click", async () => {
     link.click();
     URL.revokeObjectURL(url);
     setDataStatus("Backup exported");
-  } catch {
-    setDataStatus("Slop Pacer could not export a backup.", true);
+  } catch (error: unknown) {
+    setDataStatus(
+      error instanceof Error ? error.message : "Slop Pacer could not export a backup.",
+      true,
+    );
   } finally {
     setDataControlsDisabled(false);
   }
@@ -576,6 +621,7 @@ importFile.addEventListener("change", () => {
 
 resetButton.addEventListener("click", async () => {
   if (!confirm("Clear all locally stored daily history? Current totals and settings will be kept.")) return;
+  if (!(await ensureWritable(dataStatus))) return;
   try {
     render(requireState(await send({ type: "RESET_HISTORY" })));
     setDataStatus("History cleared");

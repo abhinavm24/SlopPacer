@@ -1,3 +1,4 @@
+import { trackTempTab, untrackTempTab } from "./collection-session";
 import { normalizeCredits, normalizeUsd } from "./normalization";
 import { PROVIDERS, providerUsageUrl } from "./providers";
 import type { PageUsageResult, ProviderId, ProviderSnapshot } from "./types";
@@ -7,11 +8,7 @@ export type CollectionResult =
   | { kind: "auth_required"; message: string }
   | { kind: "page_required" | "retryable_error" | "error"; message: string };
 
-const TEMPORARY_PAGE_TIMEOUT_MS: Record<ProviderId, number> = {
-  claude: 30_000,
-  chatgpt: 30_000,
-  cursor: 90_000,
-};
+const TEMPORARY_PAGE_TIMEOUT_MS = 10_000;
 const TEMPORARY_PAGE_POLL_MS = 500;
 
 function cycle(now = new Date()): { start: string; end: string } {
@@ -36,10 +33,17 @@ function pageSnapshot(result: PageUsageResult, budgetUsd: number): CollectionRes
   return { kind: "success", snapshot };
 }
 
+function orderTabs(tabs: chrome.tabs.Tab[]): chrome.tabs.Tab[] {
+  return [...tabs].sort((a, b) => {
+    if (Boolean(a.active) !== Boolean(b.active)) return a.active ? -1 : 1;
+    return (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0);
+  });
+}
+
 async function fromOpenPage(provider: ProviderId, budgetUsd: number): Promise<CollectionResult | undefined> {
   const origin = new URL(PROVIDERS[provider].usageUrl).origin;
   const tabs = await chrome.tabs.query({ url: `${origin}/*` });
-  for (const tab of tabs) {
+  for (const tab of orderTabs(tabs)) {
     if (!tab.id) continue;
     try {
       const result = await chrome.tabs.sendMessage(tab.id, { type: "SCRAPE_USAGE" }) as PageUsageResult | undefined;
@@ -60,14 +64,12 @@ async function fromTemporaryPage(
   budgetUsd: number,
   allowVisiblePage: boolean,
 ): Promise<CollectionResult | undefined> {
-  // Cursor does not request its usage data while its dashboard is hidden.
-  // Keep the other provider tabs inactive, but briefly foreground Cursor so its
-  // visibility-gated request runs, then return the user to their previous tab.
   const needsVisiblePage = provider === "cursor" && allowVisiblePage;
   const [previousTab] = needsVisiblePage ? await chrome.tabs.query({ active: true, currentWindow: true }) : [];
   const tab = await chrome.tabs.create({ url: providerUsageUrl(provider), active: needsVisiblePage });
   if (!tab.id) return undefined;
-  const deadline = Date.now() + TEMPORARY_PAGE_TIMEOUT_MS[provider];
+  await trackTempTab(tab.id);
+  const deadline = Date.now() + TEMPORARY_PAGE_TIMEOUT_MS;
   try {
     while (Date.now() < deadline) {
       try {
@@ -78,13 +80,17 @@ async function fromTemporaryPage(
       }
       await wait(TEMPORARY_PAGE_POLL_MS);
     }
-    return undefined;
+    return {
+      kind: "retryable_error",
+      message: `Timed out after ${TEMPORARY_PAGE_TIMEOUT_MS / 1_000}s waiting for ${PROVIDERS[provider].name} usage to load.`,
+    };
   } finally {
     try {
       await chrome.tabs.remove(tab.id);
     } catch {
       // The user may have closed the temporary tab first.
     }
+    await untrackTempTab(tab.id);
     if (needsVisiblePage && previousTab?.id) {
       try {
         await chrome.tabs.update(previousTab.id, { active: true });

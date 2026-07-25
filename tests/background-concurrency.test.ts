@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { BackupFileV1 } from "../src/backup";
 import type { ImportDataResult } from "../src/messages";
+import type { ProviderId, ProviderState } from "../src/types";
 import "../src/background";
 
 type AlarmListener = (alarm: { name: string }) => void;
@@ -76,7 +77,10 @@ const harness = vi.hoisted(() => {
   });
   const getState = vi.fn(async () => state);
   const saveState = vi.fn(async () => undefined);
-  const updateProvider = vi.fn(async () => state);
+  const updateProvider = vi.fn(async (provider: ProviderId, patch: Partial<ProviderState>) => {
+    Object.assign(state.providers[provider], patch);
+    return state;
+  });
   const recordSnapshot = vi.fn(async () => {
     const control = pendingPageUsageControls.shift();
     if (control) {
@@ -89,6 +93,15 @@ const harness = vi.hoisted(() => {
   const alarmCreate = vi.fn(async () => undefined);
   const setBadgeText = vi.fn(async () => undefined);
   const storageSet = vi.fn(async () => undefined);
+  const sessionStorage: Record<string, unknown> = {};
+
+  function resetProviders(): void {
+    state.providers = {
+      claude: { id: "claude", status: "connected", budgetUsd: 2_000, history: [] },
+      chatgpt: { id: "chatgpt", status: "connected", budgetUsd: 2_000, history: [] },
+      cursor: { id: "cursor", status: "connected", budgetUsd: 2_000, history: [] },
+    };
+  }
 
   vi.stubGlobal("chrome", {
     action: {
@@ -118,9 +131,22 @@ const harness = vi.hoisted(() => {
         get: vi.fn(async () => ({ aiUsageMeterState: state })),
         set: storageSet,
       },
+      session: {
+        get: vi.fn(async (keys: string | string[] | Record<string, unknown>) => {
+          if (typeof keys === "string") return { [keys]: sessionStorage[keys] };
+          if (Array.isArray(keys)) {
+            return Object.fromEntries(keys.map((key) => [key, sessionStorage[key]]));
+          }
+          return { ...sessionStorage };
+        }),
+        set: vi.fn(async (value: Record<string, unknown>) => {
+          Object.assign(sessionStorage, value);
+        }),
+      },
     },
     tabs: {
       create: vi.fn(async () => undefined),
+      remove: vi.fn(async () => undefined),
     },
   });
 
@@ -174,6 +200,7 @@ const harness = vi.hoisted(() => {
     })),
     recordSnapshot,
     resetHistory: vi.fn(async () => state),
+    resetProviders,
     restoreBackup,
     saveSettings: vi.fn(async () => state),
     saveState,
@@ -253,6 +280,110 @@ describe("background import coordination", () => {
     await vi.waitFor(() => {
       expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
     });
+  });
+
+  it("marks a provider error when collection throws instead of leaving checking", async () => {
+    const collectionCount = harness.collectProvider.mock.calls.length;
+    harness.collectProvider.mockImplementationOnce(async () => {
+      throw new Error("tabs.create failed");
+    });
+
+    const activeRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+
+    activeRefresh.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(harness.updateProvider).toHaveBeenCalledWith(
+        "claude",
+        expect.objectContaining({ status: "error", message: "tabs.create failed" }),
+      );
+    });
+  });
+
+  it("answers EXPORT_DATA while a refresh still holds the serial queue", async () => {
+    const collectionCount = harness.collectProvider.mock.calls.length;
+    const activeRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+
+    const exportPromise = sendMessage({ type: "EXPORT_DATA" });
+    await expect(exportPromise).resolves.toEqual(expect.objectContaining({
+      format: "slop-pacer-backup",
+      state: harness.importResult.state,
+    }));
+
+    activeRefresh.resolve(undefined);
+  });
+
+  it("reports refresh progress through GET_RUNTIME_STATUS", async () => {
+    const collectionCount = harness.collectProvider.mock.calls.length;
+    const activeRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+
+    await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
+      refreshInProgress: true,
+      collectingActive: true,
+    });
+
+    activeRefresh.resolve(undefined);
+    await vi.waitFor(async () => {
+      await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
+        refreshInProgress: false,
+        collectingActive: false,
+      });
+    });
+  });
+
+  it("skips repeated auth_required updates within the cooldown window", async () => {
+    harness.resetProviders();
+    harness.updateProvider.mockClear();
+    harness.collectProvider.mockClear();
+
+    const collectionCount = harness.collectProvider.mock.calls.length;
+    const firstRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+    firstRefresh.resolve(undefined);
+    await vi.waitFor(async () => {
+      expect(harness.updateProvider).toHaveBeenCalledWith(
+        "claude",
+        expect.objectContaining({ status: "auth_required" }),
+      );
+      await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
+        refreshInProgress: false,
+        collectingActive: false,
+      });
+    });
+
+    const callsAfterFirst = harness.updateProvider.mock.calls.length;
+
+    const secondRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 6);
+    });
+    secondRefresh.resolve(undefined);
+    await vi.waitFor(async () => {
+      await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
+        refreshInProgress: false,
+        collectingActive: false,
+      });
+    });
+
+    const newCalls = harness.updateProvider.mock.calls.slice(callsAfterFirst);
+    expect(newCalls.some(([provider, patch]) => (
+      provider === "claude" && patch.status === "auth_required"
+    ))).toBe(false);
   });
 
   it("serializes import between an active refresh and its queued visible refresh", async () => {
@@ -363,7 +494,7 @@ describe("background import coordination", () => {
     const importResponse = sendMessage({ type: "IMPORT_DATA", backup: {} });
     failedRefresh.reject(new Error("Refresh failed"));
 
-    await expect(refreshResponse).resolves.toEqual({ error: "Refresh failed" });
+    await expect(refreshResponse).resolves.toEqual(harness.importResult.state);
     await expect(importResponse).resolves.toEqual(harness.importResult);
   });
 
