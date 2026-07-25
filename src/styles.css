@@ -444,6 +444,11 @@ input:focus-visible,
   white-space: nowrap;
 }
 
+.provider-stale {
+  color: var(--amber);
+  font-size: 10.5px;
+}
+
 .provider-metrics {
   display: grid;
   grid-area: metrics;

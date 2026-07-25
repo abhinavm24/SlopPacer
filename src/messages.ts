@@ -20,6 +20,7 @@ const pageUsageResultSchema = z.strictObject({
 
 export const extensionMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("GET_STATE") }),
+  z.strictObject({ type: z.literal("GET_RUNTIME_STATUS") }),
   z.strictObject({ type: z.literal("REFRESH_ALL") }),
   z.strictObject({
     type: z.literal("SAVE_SETTINGS"),
@@ -64,8 +65,13 @@ const importDataResponseSchema = z.discriminatedUnion("ok", [
 
 export type ImportDataResult = z.infer<typeof importDataResponseSchema>;
 
+export interface RuntimeStatus {
+  refreshInProgress: boolean;
+}
+
 export interface ExtensionResponseByType {
   GET_STATE: ExtensionState;
+  GET_RUNTIME_STATUS: RuntimeStatus;
   REFRESH_ALL: ExtensionState;
   SAVE_SETTINGS: ExtensionState;
   OPEN_SIGN_IN: ExtensionState;

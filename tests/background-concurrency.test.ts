@@ -89,6 +89,7 @@ const harness = vi.hoisted(() => {
   const alarmCreate = vi.fn(async () => undefined);
   const setBadgeText = vi.fn(async () => undefined);
   const storageSet = vi.fn(async () => undefined);
+  const sessionStorage: Record<string, unknown> = {};
 
   vi.stubGlobal("chrome", {
     action: {
@@ -118,9 +119,22 @@ const harness = vi.hoisted(() => {
         get: vi.fn(async () => ({ aiUsageMeterState: state })),
         set: storageSet,
       },
+      session: {
+        get: vi.fn(async (keys: string | string[] | Record<string, unknown>) => {
+          if (typeof keys === "string") return { [keys]: sessionStorage[keys] };
+          if (Array.isArray(keys)) {
+            return Object.fromEntries(keys.map((key) => [key, sessionStorage[key]]));
+          }
+          return { ...sessionStorage };
+        }),
+        set: vi.fn(async (value: Record<string, unknown>) => {
+          Object.assign(sessionStorage, value);
+        }),
+      },
     },
     tabs: {
       create: vi.fn(async () => undefined),
+      remove: vi.fn(async () => undefined),
     },
   });
 
@@ -255,6 +269,64 @@ describe("background import coordination", () => {
     });
   });
 
+  it("marks a provider error when collection throws instead of leaving checking", async () => {
+    const collectionCount = harness.collectProvider.mock.calls.length;
+    harness.collectProvider.mockImplementationOnce(async () => {
+      throw new Error("tabs.create failed");
+    });
+
+    const activeRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+
+    activeRefresh.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(harness.updateProvider).toHaveBeenCalledWith(
+        "claude",
+        expect.objectContaining({ status: "error", message: "tabs.create failed" }),
+      );
+    });
+  });
+
+  it("answers EXPORT_DATA while a refresh still holds the serial queue", async () => {
+    const collectionCount = harness.collectProvider.mock.calls.length;
+    const activeRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+
+    const exportPromise = sendMessage({ type: "EXPORT_DATA" });
+    await expect(exportPromise).resolves.toEqual(expect.objectContaining({
+      format: "slop-pacer-backup",
+      state: harness.importResult.state,
+    }));
+
+    activeRefresh.resolve(undefined);
+  });
+
+  it("reports refresh progress through GET_RUNTIME_STATUS", async () => {
+    const collectionCount = harness.collectProvider.mock.calls.length;
+    const activeRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+
+    await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
+      refreshInProgress: true,
+    });
+
+    activeRefresh.resolve(undefined);
+    await vi.waitFor(async () => {
+      await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
+        refreshInProgress: false,
+      });
+    });
+  });
+
   it("serializes import between an active refresh and its queued visible refresh", async () => {
     const collectionCount = harness.collectProvider.mock.calls.length;
     const activeRefresh = harness.controlNextRefresh();
@@ -363,7 +435,7 @@ describe("background import coordination", () => {
     const importResponse = sendMessage({ type: "IMPORT_DATA", backup: {} });
     failedRefresh.reject(new Error("Refresh failed"));
 
-    await expect(refreshResponse).resolves.toEqual({ error: "Refresh failed" });
+    await expect(refreshResponse).resolves.toEqual(harness.importResult.state);
     await expect(importResponse).resolves.toEqual(harness.importResult);
   });
 

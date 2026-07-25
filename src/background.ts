@@ -1,4 +1,5 @@
 import { createBackup } from "./backup";
+import { cleanupOrphanTempTabs, setCollectingActive } from "./collection-session";
 import { collectProvider, normalizePageResult, type CollectionResult } from "./collectors";
 import {
   INVALID_EXTENSION_MESSAGE_RESPONSE,
@@ -26,6 +27,7 @@ import {
 } from "./types";
 
 const REFRESH_ALARM = "refresh-ai-usage";
+const AUTH_PROMPT_COOLDOWN_MS = 15 * 60 * 1000;
 const stateTasks = new SerialTaskQueue();
 let refreshPromise: Promise<void> | undefined;
 let refreshAllowsVisibleCursor = false;
@@ -36,11 +38,33 @@ async function scheduleRefresh(minutes: number): Promise<void> {
 }
 
 async function ensureInitialized(): Promise<void> {
+  await cleanupOrphanTempTabs();
   await stateTasks.run(async () => {
     const stored = await chrome.storage.local.get("aiUsageMeterState");
     if (!stored.aiUsageMeterState) await saveState(createInitialState());
     await scheduleRefresh((await getState()).settings.syncMinutes);
   });
+}
+
+async function collectProviderSafe(
+  provider: ProviderId,
+  budgetUsd: number,
+  allowVisibleCursor: boolean,
+): Promise<{ provider: ProviderId; result: CollectionResult }> {
+  try {
+    return {
+      provider,
+      result: await collectProvider(provider, budgetUsd, allowVisibleCursor),
+    };
+  } catch (error: unknown) {
+    return {
+      provider,
+      result: {
+        kind: "error",
+        message: error instanceof Error ? error.message : "Usage collection failed.",
+      },
+    };
+  }
 }
 
 async function applyResult(provider: ProviderId, result: CollectionResult, attemptedAt: string): Promise<void> {
@@ -49,6 +73,15 @@ async function applyResult(provider: ProviderId, result: CollectionResult, attem
     return;
   }
   const current = (await getState()).providers[provider];
+  if (
+    result.kind === "auth_required"
+    && current.status === "auth_required"
+    && current.message === result.message
+    && current.lastAttemptAt
+    && Date.parse(attemptedAt) - Date.parse(current.lastAttemptAt) < AUTH_PROMPT_COOLDOWN_MS
+  ) {
+    return;
+  }
   await updateProvider(provider, {
     status: result.kind === "page_required" && current.snapshot ? "connected" : result.kind,
     message: result.kind === "page_required" && current.snapshot ? `${result.message} Last successful value is retained.` : result.message,
@@ -65,21 +98,37 @@ async function updateBadge(): Promise<void> {
 
 async function runRefresh(allowVisibleCursor: boolean): Promise<void> {
   const attemptedAt = new Date().toISOString();
-  const state = await getState();
-  for (const provider of PROVIDER_IDS) {
-    await updateProvider(provider, { status: "checking", lastAttemptAt: attemptedAt });
+  await setCollectingActive(true);
+  try {
+    const state = await getState();
+    for (const provider of PROVIDER_IDS) {
+      await updateProvider(provider, { status: "checking", lastAttemptAt: attemptedAt });
+    }
+    const results = await Promise.all(
+      PROVIDER_IDS.map((provider) => collectProviderSafe(
+        provider,
+        state.providers[provider].budgetUsd,
+        allowVisibleCursor,
+      )),
+    );
+    for (const { provider, result } of results) {
+      try {
+        await applyResult(provider, result, attemptedAt);
+      } catch (error: unknown) {
+        await updateProvider(provider, {
+          status: "error",
+          message: error instanceof Error ? error.message : "Could not save usage result.",
+          lastAttemptAt: attemptedAt,
+        });
+      }
+    }
+    const refreshed = await getState();
+    refreshed.lastRefreshAt = attemptedAt;
+    await saveState(refreshed);
+  } finally {
+    await setCollectingActive(false);
+    await updateBadge();
   }
-  const results = await Promise.all(PROVIDER_IDS.map(async (provider) => ({
-    provider,
-    result: await collectProvider(provider, state.providers[provider].budgetUsd, allowVisibleCursor),
-  })));
-  // State helpers use read-modify-write, so apply results serially after the slow
-  // page reads finish in parallel. This prevents one provider from clobbering another.
-  for (const { provider, result } of results) await applyResult(provider, result, attemptedAt);
-  const refreshed = await getState();
-  refreshed.lastRefreshAt = attemptedAt;
-  await saveState(refreshed);
-  await updateBadge();
 }
 
 async function refreshAll(allowVisibleCursor = false): Promise<void> {
@@ -99,6 +148,10 @@ async function refreshAll(allowVisibleCursor = false): Promise<void> {
   });
   refreshPromise = trackedRefresh;
   return trackedRefresh;
+}
+
+function isRefreshInProgress(): boolean {
+  return refreshPromise !== undefined;
 }
 
 async function refreshScheduled(): Promise<void> {
@@ -136,9 +189,9 @@ async function acceptPageUsage(message: Extract<ExtensionMessage, { type: "PAGE_
 async function handleMessage(message: ExtensionMessage): Promise<unknown> {
   switch (message.type) {
     case "GET_STATE":
-      // Pure storage read: skip the serial queue so the popup can open while a
-      // refresh (which holds the queue for minutes) is still running.
       return getState();
+    case "GET_RUNTIME_STATUS":
+      return { refreshInProgress: isRefreshInProgress() };
     case "REFRESH_ALL":
       await refreshAll(true);
       return stateTasks.run(getState);
@@ -159,7 +212,7 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
       await stateTasks.run(() => acceptPageUsage(message));
       return { ok: true };
     case "EXPORT_DATA":
-      return createBackup(await stateTasks.run(getState));
+      return createBackup(await getState());
     case "IMPORT_DATA":
       return importData(message.backup);
     case "RESET_HISTORY":

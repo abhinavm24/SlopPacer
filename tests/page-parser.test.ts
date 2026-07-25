@@ -23,4 +23,13 @@ describe("usage page parser", () => {
   it("recognizes a login page", () => {
     expect(parseUsagePage("cursor", "Sign in to Cursor", "https://cursor.com/login").kind).toBe("auth_required");
   });
+
+  it("parses usage even when help text mentions sign in", () => {
+    const text = "$120.00 of $2,000.00 spent. Sign in on mobile to view receipts.";
+    expect(parseUsagePage("claude", text, "https://claude.ai/settings/usage")).toMatchObject({
+      kind: "usage",
+      used: 120,
+      limit: 2000,
+    });
+  });
 });

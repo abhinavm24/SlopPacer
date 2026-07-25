@@ -55,9 +55,14 @@ const harness = vi.hoisted(() => {
         get: storageGet,
         set: storageSet,
       },
+      session: {
+        get: vi.fn(async () => ({})),
+        set: vi.fn(async () => undefined),
+      },
     },
     tabs: {
       create: vi.fn(async () => undefined),
+      remove: vi.fn(async () => undefined),
     },
   });
 

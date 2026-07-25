@@ -21,6 +21,7 @@ import {
 import { DEFAULT_SYNC_MINUTES, normalizeSyncMinutes } from "./sync";
 
 const STORAGE_KEY = "aiUsageMeterState";
+const INVALID_STATE_MESSAGE = "Local data was reset because stored state was invalid.";
 
 function emptyProvider<const T extends ProviderId>(id: T): ProviderState<T> {
   return { id, status: "not_configured", budgetUsd: 2000, history: [] };
@@ -38,9 +39,24 @@ export function createInitialState(): ExtensionState {
   };
 }
 
-function migrate(value: unknown): ExtensionState {
+function createResetStateWithWarning(): ExtensionState {
+  const reset = createInitialState();
+  for (const provider of PROVIDER_IDS) {
+    reset.providers[provider].message = INVALID_STATE_MESSAGE;
+  }
+  return reset;
+}
+
+export function normalizeBudgetUsd(value: number): number {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error("Budget must be a non-negative number.");
+  }
+  return value;
+}
+
+function migrate(value: unknown): { state: ExtensionState; wasInvalid: boolean } {
   const initial = createInitialState();
-  if (!isRecord(value)) return initial;
+  if (!isRecord(value)) return { state: initial, wasInvalid: false };
   const providers = isRecord(value.providers) ? value.providers : {};
   const lastRefreshAt = parseWithDefault(
     isoDateTimeSchema.optional(),
@@ -57,7 +73,9 @@ function migrate(value: unknown): ExtensionState {
     settings: migrateSettings(value.settings, initial.settings),
   };
   if (lastRefreshAt !== undefined) migrated.lastRefreshAt = lastRefreshAt;
-  return parseExtensionState(migrated) ?? initial;
+  const parsed = parseExtensionState(migrated);
+  if (parsed) return { state: parsed, wasInvalid: false };
+  return { state: createResetStateWithWarning(), wasInvalid: true };
 }
 
 function migrateProvider<const T extends ProviderId>(
@@ -132,7 +150,9 @@ function parseWithDefault<T>(
 
 export async function getState(): Promise<ExtensionState> {
   const stored = await chrome.storage.local.get(STORAGE_KEY);
-  return migrate(stored[STORAGE_KEY]);
+  const { state, wasInvalid } = migrate(stored[STORAGE_KEY]);
+  if (wasInvalid) await saveState(state);
+  return state;
 }
 
 export async function saveState(state: ExtensionState): Promise<void> {
@@ -204,25 +224,48 @@ export async function recordSnapshot(snapshot: ProviderSnapshot): Promise<Extens
     }));
     history = [...provider.history, ...spread];
   } else {
-    const priorEquivalent = sameCycle ? previous.equivalentUsedUsd : 0;
-    const priorActual = sameCycle ? previous.actualUsedUsd : undefined;
-    const priorNative = sameCycle ? previous.nativeUsed : 0;
-    const delta: DailyUsage = {
-      date,
-      equivalentUsedUsd: snapshot.equivalentUsedUsd - priorEquivalent,
-      actualUsedUsd: snapshot.actualUsedUsd === undefined ? undefined : snapshot.actualUsedUsd - (priorActual ?? 0),
-      nativeUsed: snapshot.nativeUsed - priorNative,
-    };
+    const priorEquivalent = sameCycle ? previous!.equivalentUsedUsd : 0;
+    const priorActual = sameCycle ? previous!.actualUsedUsd : undefined;
+    const priorNative = sameCycle ? previous!.nativeUsed : 0;
+    const spentBeforeToday = provider.history
+      .filter((item) => item.date >= snapshot.cycleStart && item.date < date)
+      .reduce((sum, item) => sum + item.equivalentUsedUsd, 0);
     const existing = provider.history.find((item) => item.date === date);
-    history = [
-      ...provider.history.filter((item) => item.date !== date),
-      {
+    if (sameCycle && snapshot.equivalentUsedUsd < priorEquivalent) {
+      const todayEquivalent = Math.max(0, snapshot.equivalentUsedUsd - spentBeforeToday);
+      history = [
+        ...provider.history.filter((item) => item.date !== date),
+        {
+          date,
+          equivalentUsedUsd: todayEquivalent,
+          actualUsedUsd: snapshot.actualUsedUsd === undefined
+            ? existing?.actualUsedUsd
+            : Math.max(0, snapshot.actualUsedUsd - (spentBeforeToday > 0 ? priorActual ?? 0 : 0)),
+          nativeUsed: Math.max(0, snapshot.nativeUsed - (sameCycle ? priorNative : 0)),
+        },
+      ];
+    } else {
+      const deltaEquivalent = Math.max(0, snapshot.equivalentUsedUsd - priorEquivalent);
+      const deltaActual = snapshot.actualUsedUsd === undefined
+        ? undefined
+        : Math.max(0, snapshot.actualUsedUsd - (priorActual ?? 0));
+      const deltaNative = Math.max(0, snapshot.nativeUsed - priorNative);
+      const delta: DailyUsage = {
         date,
-        equivalentUsedUsd: (existing?.equivalentUsedUsd ?? 0) + delta.equivalentUsedUsd,
-        actualUsedUsd: delta.actualUsedUsd === undefined ? existing?.actualUsedUsd : (existing?.actualUsedUsd ?? 0) + delta.actualUsedUsd,
-        nativeUsed: (existing?.nativeUsed ?? 0) + (delta.nativeUsed ?? 0),
-      },
-    ];
+        equivalentUsedUsd: deltaEquivalent,
+        actualUsedUsd: deltaActual,
+        nativeUsed: deltaNative,
+      };
+      history = [
+        ...provider.history.filter((item) => item.date !== date),
+        {
+          date,
+          equivalentUsedUsd: (existing?.equivalentUsedUsd ?? 0) + delta.equivalentUsedUsd,
+          actualUsedUsd: delta.actualUsedUsd === undefined ? existing?.actualUsedUsd : (existing?.actualUsedUsd ?? 0) + delta.actualUsedUsd,
+          nativeUsed: (existing?.nativeUsed ?? 0) + (delta.nativeUsed ?? 0),
+        },
+      ];
+    }
   }
 
   const cutoff = cutoffDate(state.settings.retentionMonths);
@@ -243,7 +286,9 @@ export async function saveSettings(
   allowScheduledCursorFocus: boolean,
 ): Promise<ExtensionState> {
   const state = await getState();
-  for (const provider of PROVIDER_IDS) state.providers[provider].budgetUsd = Math.max(0, budgets[provider]);
+  for (const provider of PROVIDER_IDS) {
+    state.providers[provider].budgetUsd = normalizeBudgetUsd(budgets[provider]);
+  }
   state.settings.retentionMonths = Math.min(24, Math.max(1, Math.round(retentionMonths)));
   state.settings.syncMinutes = normalizeSyncMinutes(syncMinutes);
   state.settings.allowScheduledCursorFocus = allowScheduledCursorFocus;

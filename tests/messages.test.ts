@@ -11,6 +11,7 @@ import type { ExtensionState } from "../src/types";
 describe("extension message protocol", () => {
   it.each<ExtensionMessage>([
     { type: "GET_STATE" },
+    { type: "GET_RUNTIME_STATUS" },
     { type: "REFRESH_ALL" },
     {
       type: "SAVE_SETTINGS",

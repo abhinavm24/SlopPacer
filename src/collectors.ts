@@ -1,3 +1,4 @@
+import { trackTempTab, untrackTempTab } from "./collection-session";
 import { normalizeCredits, normalizeUsd } from "./normalization";
 import { PROVIDERS, providerUsageUrl } from "./providers";
 import type { PageUsageResult, ProviderId, ProviderSnapshot } from "./types";
@@ -36,10 +37,17 @@ function pageSnapshot(result: PageUsageResult, budgetUsd: number): CollectionRes
   return { kind: "success", snapshot };
 }
 
+function orderTabs(tabs: chrome.tabs.Tab[]): chrome.tabs.Tab[] {
+  return [...tabs].sort((a, b) => {
+    if (Boolean(a.active) !== Boolean(b.active)) return a.active ? -1 : 1;
+    return (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0);
+  });
+}
+
 async function fromOpenPage(provider: ProviderId, budgetUsd: number): Promise<CollectionResult | undefined> {
   const origin = new URL(PROVIDERS[provider].usageUrl).origin;
   const tabs = await chrome.tabs.query({ url: `${origin}/*` });
-  for (const tab of tabs) {
+  for (const tab of orderTabs(tabs)) {
     if (!tab.id) continue;
     try {
       const result = await chrome.tabs.sendMessage(tab.id, { type: "SCRAPE_USAGE" }) as PageUsageResult | undefined;
@@ -60,13 +68,11 @@ async function fromTemporaryPage(
   budgetUsd: number,
   allowVisiblePage: boolean,
 ): Promise<CollectionResult | undefined> {
-  // Cursor does not request its usage data while its dashboard is hidden.
-  // Keep the other provider tabs inactive, but briefly foreground Cursor so its
-  // visibility-gated request runs, then return the user to their previous tab.
   const needsVisiblePage = provider === "cursor" && allowVisiblePage;
   const [previousTab] = needsVisiblePage ? await chrome.tabs.query({ active: true, currentWindow: true }) : [];
   const tab = await chrome.tabs.create({ url: providerUsageUrl(provider), active: needsVisiblePage });
   if (!tab.id) return undefined;
+  await trackTempTab(tab.id);
   const deadline = Date.now() + TEMPORARY_PAGE_TIMEOUT_MS[provider];
   try {
     while (Date.now() < deadline) {
@@ -85,6 +91,7 @@ async function fromTemporaryPage(
     } catch {
       // The user may have closed the temporary tab first.
     }
+    await untrackTempTab(tab.id);
     if (needsVisiblePage && previousTab?.id) {
       try {
         await chrome.tabs.update(previousTab.id, { active: true });

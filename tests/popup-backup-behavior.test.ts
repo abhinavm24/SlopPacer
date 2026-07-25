@@ -95,6 +95,7 @@ async function setupPopup(
 
   const sendMessage = vi.fn((message: ExtensionMessage) => {
     if (message.type === "GET_STATE") return Promise.resolve(initialState);
+    if (message.type === "GET_RUNTIME_STATUS") return Promise.resolve({ refreshInProgress: false });
     return Promise.resolve(handleMessage(message));
   });
   const confirmImport = vi.fn(() => true);

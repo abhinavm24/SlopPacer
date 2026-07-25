@@ -1,6 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectProvider } from "../src/collectors";
 
+function sessionChrome(extra: Record<string, unknown> = {}) {
+  return {
+    storage: {
+      session: {
+        get: vi.fn(async () => ({})),
+        set: vi.fn(async () => undefined),
+      },
+    },
+    ...extra,
+  };
+}
+
 describe("page collectors", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -13,6 +25,7 @@ describe("page collectors", () => {
     const remove = vi.fn().mockResolvedValue(undefined);
     const update = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("chrome", {
+      ...sessionChrome(),
       tabs: {
         query: vi.fn()
           .mockResolvedValueOnce([])
@@ -43,6 +56,7 @@ describe("page collectors", () => {
   it("opens Cursor visibly so its dashboard fetches usage data", async () => {
     const create = vi.fn().mockResolvedValue({ id: 42 });
     vi.stubGlobal("chrome", {
+      ...sessionChrome(),
       tabs: {
         query: vi.fn()
           .mockResolvedValueOnce([])
@@ -67,6 +81,7 @@ describe("page collectors", () => {
     const create = vi.fn().mockResolvedValue({ id: 42 });
     const update = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("chrome", {
+      ...sessionChrome(),
       tabs: {
         query: vi.fn().mockResolvedValue([]),
         create,
@@ -84,5 +99,63 @@ describe("page collectors", () => {
       active: false,
     });
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it("prefers the active provider tab when multiple tabs match", async () => {
+    const sendMessage = vi.fn()
+      .mockResolvedValueOnce({ provider: "claude", kind: "unavailable" })
+      .mockResolvedValueOnce({ provider: "claude", kind: "usage", used: 120, limit: 2_000, nativeUnit: "usd" });
+    vi.stubGlobal("chrome", {
+      storage: {
+        session: {
+          get: vi.fn(async () => ({})),
+          set: vi.fn(async () => undefined),
+        },
+      },
+      tabs: {
+        query: vi.fn().mockResolvedValue([
+          { id: 1, active: false, lastAccessed: 200 },
+          { id: 2, active: true, lastAccessed: 100 },
+        ]),
+        sendMessage,
+        create: vi.fn(),
+        remove: vi.fn(),
+        update: vi.fn(),
+      },
+    });
+
+    await expect(collectProvider("claude", 2_000)).resolves.toMatchObject({
+      kind: "success",
+      snapshot: { nativeUsed: 120 },
+    });
+    expect(sendMessage.mock.calls[0]?.[0]).toBe(2);
+  });
+
+  it("tracks and removes temporary tabs", async () => {
+    const sessionStorage: Record<string, unknown> = {};
+    const remove = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("chrome", {
+      storage: {
+        session: {
+          get: vi.fn(async (key: string) => ({ [key]: sessionStorage[key] })),
+          set: vi.fn(async (value: Record<string, unknown>) => {
+            Object.assign(sessionStorage, value);
+          }),
+        },
+      },
+      tabs: {
+        query: vi.fn().mockResolvedValue([]),
+        create: vi.fn().mockResolvedValue({ id: 99 }),
+        sendMessage: vi.fn().mockResolvedValue({
+          provider: "claude", kind: "usage", used: 10, limit: 2_000, nativeUnit: "usd",
+        }),
+        remove,
+        update: vi.fn(),
+      },
+    });
+
+    await collectProvider("claude", 2_000);
+    expect(remove).toHaveBeenCalledWith(99);
+    expect(sessionStorage.slopPacerTempTabIds).toEqual([]);
   });
 });
