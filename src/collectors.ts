@@ -8,11 +8,7 @@ export type CollectionResult =
   | { kind: "auth_required"; message: string }
   | { kind: "page_required" | "retryable_error" | "error"; message: string };
 
-const TEMPORARY_PAGE_TIMEOUT_MS: Record<ProviderId, number> = {
-  claude: 30_000,
-  chatgpt: 10_000,
-  cursor: 90_000,
-};
+const TEMPORARY_PAGE_TIMEOUT_MS = 10_000;
 const TEMPORARY_PAGE_POLL_MS = 500;
 
 function cycle(now = new Date()): { start: string; end: string } {
@@ -73,8 +69,7 @@ async function fromTemporaryPage(
   const tab = await chrome.tabs.create({ url: providerUsageUrl(provider), active: needsVisiblePage });
   if (!tab.id) return undefined;
   await trackTempTab(tab.id);
-  const timeoutMs = TEMPORARY_PAGE_TIMEOUT_MS[provider];
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + TEMPORARY_PAGE_TIMEOUT_MS;
   try {
     while (Date.now() < deadline) {
       try {
@@ -87,7 +82,7 @@ async function fromTemporaryPage(
     }
     return {
       kind: "retryable_error",
-      message: `Timed out after ${timeoutMs / 1_000}s waiting for ${PROVIDERS[provider].name} usage to load.`,
+      message: `Timed out after ${TEMPORARY_PAGE_TIMEOUT_MS / 1_000}s waiting for ${PROVIDERS[provider].name} usage to load.`,
     };
   } finally {
     try {
