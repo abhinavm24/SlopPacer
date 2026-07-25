@@ -67,6 +67,7 @@ export type ImportDataResult = z.infer<typeof importDataResponseSchema>;
 
 export interface RuntimeStatus {
   refreshInProgress: boolean;
+  collectingActive: boolean;
 }
 
 export interface ExtensionResponseByType {

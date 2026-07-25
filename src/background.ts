@@ -1,5 +1,5 @@
 import { createBackup } from "./backup";
-import { cleanupOrphanTempTabs, setCollectingActive } from "./collection-session";
+import { cleanupOrphanTempTabs, isCollectingActive, setCollectingActive } from "./collection-session";
 import { collectProvider, normalizePageResult, type CollectionResult } from "./collectors";
 import {
   INVALID_EXTENSION_MESSAGE_RESPONSE,
@@ -201,7 +201,10 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
     case "GET_STATE":
       return getState();
     case "GET_RUNTIME_STATUS":
-      return { refreshInProgress: isRefreshInProgress() };
+      return {
+        refreshInProgress: isRefreshInProgress(),
+        collectingActive: await isCollectingActive(),
+      };
     case "REFRESH_ALL":
       await refreshAll(true);
       return stateTasks.run(getState);

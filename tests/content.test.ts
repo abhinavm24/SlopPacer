@@ -69,17 +69,16 @@ describe("content publish", () => {
   });
 
   it("skips auto publish while extension collection is active", async () => {
-    const sendMessage = vi.fn().mockResolvedValue({ ok: true });
+    const sendMessage = vi.fn(async (message: { type: string }) => {
+      if (message.type === "GET_RUNTIME_STATUS") {
+        return { refreshInProgress: true, collectingActive: true };
+      }
+      return { ok: true };
+    });
     vi.stubGlobal("chrome", {
       runtime: {
         sendMessage,
         onMessage: { addListener: vi.fn() },
-      },
-      storage: {
-        session: {
-          get: vi.fn(async () => ({ slopPacerCollecting: true })),
-          set: vi.fn(async () => undefined),
-        },
       },
     });
     vi.stubGlobal("location", {
@@ -90,7 +89,8 @@ describe("content publish", () => {
 
     const { runPublishForTest } = await import("../src/content");
     await runPublishForTest();
-    expect(sendMessage).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenCalledWith({ type: "GET_RUNTIME_STATUS" });
+    expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "PAGE_USAGE" }));
   });
 
   it("exposes publishUsageForTest for direct send retries", async () => {

@@ -2,12 +2,17 @@ import { providerForHost, sendPageUsage } from "./content-helpers";
 import { parseUsagePage } from "./page-parser";
 import type { ContentMessage, PageUsageResult } from "./types";
 
-// Keep in sync with collection-session COLLECTING_KEY.
+// Ask the background worker; content scripts cannot read chrome.storage.session.
 async function isCollectingActive(): Promise<boolean> {
-  const session = chrome.storage?.session;
-  if (!session) return false;
-  const stored = await session.get("slopPacerCollecting");
-  return stored.slopPacerCollecting === true;
+  try {
+    const status = await chrome.runtime.sendMessage({ type: "GET_RUNTIME_STATUS" });
+    return typeof status === "object"
+      && status !== null
+      && "collectingActive" in status
+      && status.collectingActive === true;
+  } catch {
+    return false;
+  }
 }
 
 function scrape(): PageUsageResult | undefined {

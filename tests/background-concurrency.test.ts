@@ -330,12 +330,14 @@ describe("background import coordination", () => {
 
     await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
       refreshInProgress: true,
+      collectingActive: true,
     });
 
     activeRefresh.resolve(undefined);
     await vi.waitFor(async () => {
       await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
         refreshInProgress: false,
+        collectingActive: false,
       });
     });
   });
@@ -359,6 +361,7 @@ describe("background import coordination", () => {
       );
       await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
         refreshInProgress: false,
+        collectingActive: false,
       });
     });
 
@@ -373,6 +376,7 @@ describe("background import coordination", () => {
     await vi.waitFor(async () => {
       await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
         refreshInProgress: false,
+        collectingActive: false,
       });
     });
 
