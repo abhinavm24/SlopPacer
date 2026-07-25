@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { BackupFileV1 } from "../src/backup";
 import type { ImportDataResult } from "../src/messages";
+import type { ProviderId, ProviderState } from "../src/types";
 import "../src/background";
 
 type AlarmListener = (alarm: { name: string }) => void;
@@ -76,7 +77,10 @@ const harness = vi.hoisted(() => {
   });
   const getState = vi.fn(async () => state);
   const saveState = vi.fn(async () => undefined);
-  const updateProvider = vi.fn(async () => state);
+  const updateProvider = vi.fn(async (provider: ProviderId, patch: Partial<ProviderState>) => {
+    Object.assign(state.providers[provider], patch);
+    return state;
+  });
   const recordSnapshot = vi.fn(async () => {
     const control = pendingPageUsageControls.shift();
     if (control) {
@@ -90,6 +94,14 @@ const harness = vi.hoisted(() => {
   const setBadgeText = vi.fn(async () => undefined);
   const storageSet = vi.fn(async () => undefined);
   const sessionStorage: Record<string, unknown> = {};
+
+  function resetProviders(): void {
+    state.providers = {
+      claude: { id: "claude", status: "connected", budgetUsd: 2_000, history: [] },
+      chatgpt: { id: "chatgpt", status: "connected", budgetUsd: 2_000, history: [] },
+      cursor: { id: "cursor", status: "connected", budgetUsd: 2_000, history: [] },
+    };
+  }
 
   vi.stubGlobal("chrome", {
     action: {
@@ -188,6 +200,7 @@ const harness = vi.hoisted(() => {
     })),
     recordSnapshot,
     resetHistory: vi.fn(async () => state),
+    resetProviders,
     restoreBackup,
     saveSettings: vi.fn(async () => state),
     saveState,
@@ -325,6 +338,48 @@ describe("background import coordination", () => {
         refreshInProgress: false,
       });
     });
+  });
+
+  it("skips repeated auth_required updates within the cooldown window", async () => {
+    harness.resetProviders();
+    harness.updateProvider.mockClear();
+    harness.collectProvider.mockClear();
+
+    const collectionCount = harness.collectProvider.mock.calls.length;
+    const firstRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 3);
+    });
+    firstRefresh.resolve(undefined);
+    await vi.waitFor(async () => {
+      expect(harness.updateProvider).toHaveBeenCalledWith(
+        "claude",
+        expect.objectContaining({ status: "auth_required" }),
+      );
+      await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
+        refreshInProgress: false,
+      });
+    });
+
+    const callsAfterFirst = harness.updateProvider.mock.calls.length;
+
+    const secondRefresh = harness.controlNextRefresh();
+    harness.getAlarmListener()({ name: "refresh-ai-usage" });
+    await vi.waitFor(() => {
+      expect(harness.collectProvider.mock.calls.length).toBe(collectionCount + 6);
+    });
+    secondRefresh.resolve(undefined);
+    await vi.waitFor(async () => {
+      await expect(sendMessage({ type: "GET_RUNTIME_STATUS" })).resolves.toEqual({
+        refreshInProgress: false,
+      });
+    });
+
+    const newCalls = harness.updateProvider.mock.calls.slice(callsAfterFirst);
+    expect(newCalls.some(([provider, patch]) => (
+      provider === "claude" && patch.status === "auth_required"
+    ))).toBe(false);
   });
 
   it("serializes import between an active refresh and its queued visible refresh", async () => {

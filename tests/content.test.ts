@@ -63,8 +63,34 @@ describe("content helpers", () => {
 
 describe("content publish", () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("skips auto publish while extension collection is active", async () => {
+    const sendMessage = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("chrome", {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn() },
+      },
+      storage: {
+        session: {
+          get: vi.fn(async () => ({ slopPacerCollecting: true })),
+          set: vi.fn(async () => undefined),
+        },
+      },
+    });
+    vi.stubGlobal("location", {
+      hostname: "claude.ai",
+      href: "https://claude.ai/settings/usage",
+    });
+    document.body.textContent = "$120.00 of $2,000.00 spent";
+
+    const { runPublishForTest } = await import("../src/content");
+    await runPublishForTest();
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 
   it("exposes publishUsageForTest for direct send retries", async () => {

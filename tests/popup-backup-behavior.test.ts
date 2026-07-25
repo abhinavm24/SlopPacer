@@ -341,8 +341,9 @@ describe("popup backup export behavior", () => {
     {
       name: "a rejected worker request",
       response: () => Promise.reject(new Error("Worker unavailable")),
+      status: "Worker unavailable",
     },
-  ])("does not download $name and recovers the controls", async ({ response }) => {
+  ])("does not download $name and recovers the controls", async ({ response, status }) => {
     const popup = await setupPopup((message) => {
       if (message.type === "EXPORT_DATA") return response();
       throw new Error(`Unexpected ${message.type} message`);
@@ -354,7 +355,7 @@ describe("popup backup export behavior", () => {
     expect(popup.resetButton.disabled).toBe(true);
 
     await vi.waitFor(() => {
-      expect(popup.dataStatus.textContent).toBe("Slop Pacer could not export a backup.");
+      expect(popup.dataStatus.textContent).toBe(status ?? "Slop Pacer could not export a backup.");
     });
     expect(popup.dataStatus.classList.contains("error")).toBe(true);
     expect(popup.createObjectURL).not.toHaveBeenCalled();

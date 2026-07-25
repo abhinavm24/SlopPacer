@@ -601,8 +601,11 @@ exportButton.addEventListener("click", async () => {
     link.click();
     URL.revokeObjectURL(url);
     setDataStatus("Backup exported");
-  } catch {
-    setDataStatus("Slop Pacer could not export a backup.", true);
+  } catch (error: unknown) {
+    setDataStatus(
+      error instanceof Error ? error.message : "Slop Pacer could not export a backup.",
+      true,
+    );
   } finally {
     setDataControlsDisabled(false);
   }

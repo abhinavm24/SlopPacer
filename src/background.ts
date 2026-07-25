@@ -24,6 +24,7 @@ import {
   PROVIDER_IDS,
   type ExtensionState,
   type ProviderId,
+  type ProviderState,
 } from "./types";
 
 const REFRESH_ALARM = "refresh-ai-usage";
@@ -67,21 +68,27 @@ async function collectProviderSafe(
   }
 }
 
-async function applyResult(provider: ProviderId, result: CollectionResult, attemptedAt: string): Promise<void> {
+async function applyResult(
+  provider: ProviderId,
+  result: CollectionResult,
+  attemptedAt: string,
+  beforeRefresh?: ProviderState,
+): Promise<void> {
   if (result.kind === "success") {
     await recordSnapshot(result.snapshot);
     return;
   }
-  const current = (await getState()).providers[provider];
+  const prior = beforeRefresh ?? (await getState()).providers[provider];
   if (
     result.kind === "auth_required"
-    && current.status === "auth_required"
-    && current.message === result.message
-    && current.lastAttemptAt
-    && Date.parse(attemptedAt) - Date.parse(current.lastAttemptAt) < AUTH_PROMPT_COOLDOWN_MS
+    && prior.status === "auth_required"
+    && prior.message === result.message
+    && prior.lastAttemptAt
+    && Date.parse(attemptedAt) - Date.parse(prior.lastAttemptAt) < AUTH_PROMPT_COOLDOWN_MS
   ) {
     return;
   }
+  const current = (await getState()).providers[provider];
   await updateProvider(provider, {
     status: result.kind === "page_required" && current.snapshot ? "connected" : result.kind,
     message: result.kind === "page_required" && current.snapshot ? `${result.message} Last successful value is retained.` : result.message,
@@ -101,6 +108,9 @@ async function runRefresh(allowVisibleCursor: boolean): Promise<void> {
   await setCollectingActive(true);
   try {
     const state = await getState();
+    const previousProviders = Object.fromEntries(
+      PROVIDER_IDS.map((id) => [id, { ...state.providers[id] }]),
+    ) as Record<ProviderId, ProviderState>;
     for (const provider of PROVIDER_IDS) {
       await updateProvider(provider, { status: "checking", lastAttemptAt: attemptedAt });
     }
@@ -113,7 +123,7 @@ async function runRefresh(allowVisibleCursor: boolean): Promise<void> {
     );
     for (const { provider, result } of results) {
       try {
-        await applyResult(provider, result, attemptedAt);
+        await applyResult(provider, result, attemptedAt, previousProviders[provider]);
       } catch (error: unknown) {
         await updateProvider(provider, {
           status: "error",

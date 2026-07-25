@@ -23,6 +23,10 @@ export function publishUsageForTest(result: PageUsageResult): void {
   void sendPageUsage(result);
 }
 
+export async function runPublishForTest(): Promise<void> {
+  await publish();
+}
+
 async function publish(): Promise<void> {
   if (await isCollectingActive()) return;
   const result = scrape();
@@ -35,8 +39,11 @@ async function publish(): Promise<void> {
 
 setTimeout(() => { void publish(); }, 1500);
 setTimeout(() => { void publish(); }, 5000);
-new MutationObserver(() => {
-  clearTimeout(Number(document.documentElement.dataset.aiUsageTimer));
-  const timer = window.setTimeout(() => { void publish(); }, 800);
-  document.documentElement.dataset.aiUsageTimer = String(timer);
-}).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+if (typeof document !== "undefined") {
+  new MutationObserver(() => {
+    if (typeof document === "undefined") return;
+    clearTimeout(Number(document.documentElement.dataset.aiUsageTimer));
+    const timer = window.setTimeout(() => { void publish(); }, 800);
+    document.documentElement.dataset.aiUsageTimer = String(timer);
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+}
