@@ -75,8 +75,8 @@ function setPeriodBar(fillId: string, labelId: string, spent: number, target: nu
   remaining.className = `text-${status}`;
   remaining.textContent = `${percent(remainingPercent(spent, target))} remaining`;
   label.replaceChildren(
-    document.createTextNode(`${money(spent)} / ${money(target)} · `),
     remaining,
+    document.createTextNode(` · ${money(spent)} / ${money(target)}`),
   );
 }
 
