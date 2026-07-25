@@ -69,8 +69,15 @@ function remainingPercent(spent: number, target: number): number {
 
 function setPeriodBar(fillId: string, labelId: string, spent: number, target: number): void {
   setFill(document.querySelector<HTMLElement>(`#${fillId}`)!, spent, target);
-  document.querySelector(`#${labelId}`)!.textContent =
-    `${money(spent)} / ${money(target)} · ${percent(remainingPercent(spent, target))} remaining`;
+  const status = fillStatus(spent, target);
+  const label = document.querySelector<HTMLElement>(`#${labelId}`)!;
+  const remaining = document.createElement("strong");
+  remaining.className = `text-${status}`;
+  remaining.textContent = `${percent(remainingPercent(spent, target))} remaining`;
+  label.replaceChildren(
+    document.createTextNode(`${money(spent)} / ${money(target)} · `),
+    remaining,
+  );
 }
 
 function renderSummary(summary: SummaryBreakdown | undefined): void {
