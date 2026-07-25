@@ -136,7 +136,9 @@ async function acceptPageUsage(message: Extract<ExtensionMessage, { type: "PAGE_
 async function handleMessage(message: ExtensionMessage): Promise<unknown> {
   switch (message.type) {
     case "GET_STATE":
-      return stateTasks.run(getState);
+      // Pure storage read: skip the serial queue so the popup can open while a
+      // refresh (which holds the queue for minutes) is still running.
+      return getState();
     case "REFRESH_ALL":
       await refreshAll(true);
       return stateTasks.run(getState);

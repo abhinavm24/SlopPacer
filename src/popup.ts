@@ -4,6 +4,7 @@ import {
   backupErrorMessage,
   parseBackupText,
   parseBackupValue,
+  parseExtensionState,
 } from "./backup";
 import { prepareHistoryChartData, type HistoryChartPoint } from "./history-chart";
 import {
@@ -125,7 +126,19 @@ function chevron(): SVGSVGElement {
 async function send<Message extends ExtensionMessage>(
   message: Message,
 ): Promise<ExtensionResponse<Message>> {
-  return chrome.runtime.sendMessage(message) as Promise<ExtensionResponse<Message>>;
+  const response = await chrome.runtime.sendMessage(message) as ExtensionResponse<Message> | undefined;
+  if (response === undefined) {
+    throw new Error(
+      chrome.runtime.lastError?.message ?? "Slop Pacer background did not respond.",
+    );
+  }
+  return response;
+}
+
+function requireState(value: unknown): ExtensionState {
+  const state = parseExtensionState(value);
+  if (!state) throw new Error("Slop Pacer returned an unexpected response.");
+  return state;
 }
 
 function setDataControlsDisabled(disabled: boolean): void {
@@ -137,6 +150,15 @@ function setDataControlsDisabled(disabled: boolean): void {
 function setDataStatus(message: string, isError = false): void {
   dataStatus.textContent = message;
   dataStatus.classList.toggle("error", isError);
+}
+
+function showLoadError(error: unknown): void {
+  const message = error instanceof Error ? error.message : "Slop Pacer could not load.";
+  setDataStatus(message, true);
+  const empty = document.createElement("p");
+  empty.className = "empty-state";
+  empty.textContent = message;
+  providersHost.replaceChildren(empty);
 }
 
 function backupDate(value: string): string {
@@ -460,13 +482,28 @@ function showView(view: typeof currentView): void {
 }
 
 async function openProvider(provider: ProviderId): Promise<void> {
-  render(await send({ type: "OPEN_SIGN_IN", provider }));
+  try {
+    render(requireState(await send({ type: "OPEN_SIGN_IN", provider })));
+  } catch (error: unknown) {
+    setDataStatus(
+      error instanceof Error ? error.message : "Slop Pacer could not open that provider.",
+      true,
+    );
+  }
 }
 
 refreshButton.addEventListener("click", async () => {
   refreshButton.disabled = true;
-  render(await send({ type: "REFRESH_ALL" }));
-  refreshButton.disabled = false;
+  try {
+    render(requireState(await send({ type: "REFRESH_ALL" })));
+  } catch (error: unknown) {
+    setDataStatus(
+      error instanceof Error ? error.message : "Slop Pacer could not refresh usage.",
+      true,
+    );
+  } finally {
+    refreshButton.disabled = false;
+  }
 });
 
 document.querySelector("#home")?.addEventListener("click", () => showView("overview"));
@@ -493,9 +530,14 @@ form.addEventListener("submit", (event) => {
     retentionMonths: retention,
     syncMinutes,
     allowScheduledCursorFocus,
-  }).then((state) => {
+  }).then((response) => {
+    const state = requireState(response);
     render(state);
     saveStatus.textContent = `Saved · every ${state.settings.syncMinutes} min`;
+  }).catch((error: unknown) => {
+    saveStatus.textContent = error instanceof Error
+      ? error.message
+      : "Slop Pacer could not save settings.";
   });
 });
 
@@ -534,8 +576,17 @@ importFile.addEventListener("change", () => {
 
 resetButton.addEventListener("click", async () => {
   if (!confirm("Clear all locally stored daily history? Current totals and settings will be kept.")) return;
-  render(await send({ type: "RESET_HISTORY" }));
-  setDataStatus("History cleared");
+  try {
+    render(requireState(await send({ type: "RESET_HISTORY" })));
+    setDataStatus("History cleared");
+  } catch (error: unknown) {
+    setDataStatus(
+      error instanceof Error ? error.message : "Slop Pacer could not clear history.",
+      true,
+    );
+  }
 });
 
-void send({ type: "GET_STATE" }).then(render);
+void send({ type: "GET_STATE" })
+  .then((response) => render(requireState(response)))
+  .catch(showLoadError);
