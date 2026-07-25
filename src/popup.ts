@@ -64,7 +64,13 @@ function setFill(fill: HTMLElement, spent: number, target: number): void {
 
 function setPeriodBar(fillId: string, labelId: string, spent: number, target: number): void {
   setFill(document.querySelector<HTMLElement>(`#${fillId}`)!, spent, target);
-  document.querySelector(`#${labelId}`)!.textContent = `${money(spent)} / ${money(target)}`;
+  document.querySelector(`#${labelId}`)!.textContent =
+    `${money(spent)} / ${money(target)} · ${percent(fillPercent(spent, target))}`;
+}
+
+function setRingLabel(labelId: string, letter: string, spent: number, target: number): void {
+  document.querySelector(`#${labelId}`)!.textContent =
+    `${letter} · ${percent(fillPercent(spent, target))}`;
 }
 
 function renderSummary(summary: SummaryBreakdown | undefined): void {
@@ -93,6 +99,13 @@ function renderSummary(summary: SummaryBreakdown | undefined): void {
       fill.parentElement?.setAttribute("aria-valuenow", "0");
       document.querySelector(`#${labelId}`)!.textContent = "";
     }
+    for (const [labelId, letter] of [
+      ["pace-ring-day-label", "D"],
+      ["pace-ring-week-label", "W"],
+      ["pace-ring-month-label", "M"],
+    ] as const) {
+      document.querySelector(`#${labelId}`)!.textContent = letter;
+    }
     return;
   }
   today.textContent = money(summary.todaySpent);
@@ -103,6 +116,9 @@ function renderSummary(summary: SummaryBreakdown | undefined): void {
   setPeriodBar("today-fill", "today-label", summary.todaySpent, summary.todayAllowance);
   setPeriodBar("week-fill", "week-label", summary.weekSpent, summary.weekTarget);
   setPeriodBar("month-fill", "month-label", summary.monthSpent, summary.monthBudget);
+  setRingLabel("pace-ring-day-label", "D", summary.todaySpent, summary.todayAllowance);
+  setRingLabel("pace-ring-week-label", "W", summary.weekSpent, summary.weekTarget);
+  setRingLabel("pace-ring-month-label", "M", summary.monthSpent, summary.monthBudget);
   for (const [period, spent, target] of [
     ["today", summary.todaySpent, summary.todayAllowance],
     ["week", summary.weekSpent, summary.weekTarget],

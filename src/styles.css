@@ -249,17 +249,18 @@ input:focus-visible,
   position: absolute;
   z-index: 2;
   left: 50%;
-  width: 12px;
-  height: 12px;
+  min-width: 34px;
+  padding: 1px 4px;
   border-radius: 999px;
   background: var(--card);
   box-shadow: 0 0 0 0.5px var(--separator);
   color: var(--secondary);
-  font-size: 8px;
+  font-size: 7px;
   font-weight: 750;
-  line-height: 12px;
+  line-height: 1.2;
   text-align: center;
   transform: translateX(-50%);
+  white-space: nowrap;
 }
 
 .pace-ring-label-month { top: -2px; }

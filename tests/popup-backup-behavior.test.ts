@@ -263,7 +263,7 @@ describe("popup backup import behavior", () => {
     const backup = createBackup(importedState, exportedAt);
     const { file } = createFile(backup);
     const originalMonth = document.querySelector("#month-label")?.textContent;
-    expect(originalMonth).toBe("$400 / $6,000");
+    expect(originalMonth).toBe("$400 / $6,000 · 7%");
 
     selectFile(popup.importFile, file);
     await vi.waitFor(() => {
@@ -281,7 +281,10 @@ describe("popup backup import behavior", () => {
     await vi.waitFor(() => {
       expect(popup.dataStatus.textContent).toContain("Imported backup from");
     });
-    expect(document.querySelector("#month-label")?.textContent).toBe("$400 / $2,400");
+    expect(document.querySelector("#month-label")?.textContent).toBe("$400 / $2,400 · 17%");
+    expect(document.querySelector("#pace-ring-month-label")?.textContent).toBe("M · 17%");
+    expect(document.querySelector("#pace-ring-week-label")?.textContent).toMatch(/^W · \d+%$/);
+    expect(document.querySelector("#pace-ring-day-label")?.textContent).toMatch(/^D · \d+%$/);
     expect(document.querySelector("#summary-days")?.textContent).toMatch(
       /^\d+ workdays · \d+%$/,
     );
