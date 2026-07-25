@@ -365,6 +365,17 @@ input:focus-visible,
   font-weight: 600;
 }
 
+.period-remaining {
+  font-family: "SF Pro Rounded", ui-rounded, -apple-system, sans-serif;
+  font-size: 12px;
+  font-weight: 680;
+}
+
+.period-amount {
+  color: var(--secondary);
+  font-weight: 550;
+}
+
 .period-bar {
   margin-top: 3px;
 }

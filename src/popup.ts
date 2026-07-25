@@ -71,13 +71,13 @@ function setPeriodBar(fillId: string, labelId: string, spent: number, target: nu
   setFill(document.querySelector<HTMLElement>(`#${fillId}`)!, spent, target);
   const status = fillStatus(spent, target);
   const label = document.querySelector<HTMLElement>(`#${labelId}`)!;
-  const remaining = document.createElement("strong");
-  remaining.className = `text-${status}`;
+  const remaining = document.createElement("span");
+  remaining.className = `period-remaining text-${status}`;
   remaining.textContent = `${percent(remainingPercent(spent, target))} remaining`;
-  label.replaceChildren(
-    remaining,
-    document.createTextNode(` · ${money(spent)} / ${money(target)}`),
-  );
+  const amounts = document.createElement("span");
+  amounts.className = "period-amount";
+  amounts.textContent = ` · ${money(spent)} / ${money(target)}`;
+  label.replaceChildren(remaining, amounts);
 }
 
 function renderSummary(summary: SummaryBreakdown | undefined): void {
