@@ -93,6 +93,7 @@ const harness = vi.hoisted(() => {
   const alarmCreate = vi.fn(async () => undefined);
   const setBadgeText = vi.fn(async () => undefined);
   const storageSet = vi.fn(async () => undefined);
+  const tabsCreate = vi.fn(async () => undefined);
   const sessionStorage: Record<string, unknown> = {};
 
   function resetProviders(): void {
@@ -145,7 +146,7 @@ const harness = vi.hoisted(() => {
       },
     },
     tabs: {
-      create: vi.fn(async () => undefined),
+      create: tabsCreate,
       remove: vi.fn(async () => undefined),
     },
   });
@@ -209,6 +210,7 @@ const harness = vi.hoisted(() => {
     },
     setBadgeText,
     storageSet,
+    tabsCreate,
     updateProvider,
   };
 });
@@ -512,6 +514,29 @@ describe("background import coordination", () => {
     await expect(importResponse).resolves.toEqual(harness.importResult);
     await expect(refreshResponse).resolves.toEqual(harness.importResult.state);
     expect(harness.collectProvider).toHaveBeenCalledTimes(collectionCount + 3);
+  });
+
+  it("dedupes concurrent OPEN_SIGN_IN requests for the same provider", async () => {
+    const tabsCreateCount = harness.tabsCreate.mock.calls.length;
+    const updateProviderCount = harness.updateProvider.mock.calls.length;
+
+    const first = sendMessage({ type: "OPEN_SIGN_IN", provider: "claude" });
+    const second = sendMessage({ type: "OPEN_SIGN_IN", provider: "claude" });
+    await Promise.all([first, second]);
+
+    expect(harness.tabsCreate).toHaveBeenCalledTimes(tabsCreateCount + 1);
+    expect(harness.updateProvider.mock.calls.length - updateProviderCount).toBe(1);
+  });
+
+  it("opens separate tabs for concurrent OPEN_SIGN_IN on different providers", async () => {
+    const tabsCreateCount = harness.tabsCreate.mock.calls.length;
+
+    await Promise.all([
+      sendMessage({ type: "OPEN_SIGN_IN", provider: "claude" }),
+      sendMessage({ type: "OPEN_SIGN_IN", provider: "chatgpt" }),
+    ]);
+
+    expect(harness.tabsCreate).toHaveBeenCalledTimes(tabsCreateCount + 2);
   });
 
   it("queues settings, reset, and sign-in state writes behind import", async () => {

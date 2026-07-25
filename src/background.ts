@@ -30,6 +30,7 @@ import {
 const REFRESH_ALARM = "refresh-ai-usage";
 const AUTH_PROMPT_COOLDOWN_MS = 15 * 60 * 1000;
 const stateTasks = new SerialTaskQueue();
+const pendingSignIns = new Map<ProviderId, Promise<ExtensionState>>();
 let refreshPromise: Promise<void> | undefined;
 let refreshAllowsVisibleCursor = false;
 
@@ -183,11 +184,23 @@ async function importData(backup: unknown): Promise<ImportDataResult> {
 }
 
 async function openSignIn(provider: ProviderId): Promise<ExtensionState> {
-  await chrome.tabs.create({ url: providerUsageUrl(provider), active: true });
-  return stateTasks.run(() => updateProvider(provider, {
-    status: "checking",
-    message: "Usage page opened. If prompted, sign in; then return and refresh.",
-  }));
+  const inFlight = pendingSignIns.get(provider);
+  if (inFlight) return inFlight;
+
+  const signInPromise = (async () => {
+    await chrome.tabs.create({ url: providerUsageUrl(provider), active: true });
+    return stateTasks.run(() => updateProvider(provider, {
+      status: "checking",
+      message: "Usage page opened. If prompted, sign in; then return and refresh.",
+    }));
+  })();
+
+  pendingSignIns.set(provider, signInPromise);
+  return signInPromise.finally(() => {
+    if (pendingSignIns.get(provider) === signInPromise) {
+      pendingSignIns.delete(provider);
+    }
+  });
 }
 
 async function acceptPageUsage(message: Extract<ExtensionMessage, { type: "PAGE_USAGE" }>): Promise<void> {

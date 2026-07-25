@@ -62,9 +62,22 @@ function setFill(fill: HTMLElement, spent: number, target: number): void {
   fill.parentElement?.setAttribute("aria-valuenow", String(Math.round(value)));
 }
 
+function remainingPercent(spent: number, target: number): number {
+  if (target <= 0) return spent > 0 ? 0 : 100;
+  return Math.max(0, Math.min(100, ((target - spent) / target) * 100));
+}
+
 function setPeriodBar(fillId: string, labelId: string, spent: number, target: number): void {
   setFill(document.querySelector<HTMLElement>(`#${fillId}`)!, spent, target);
-  document.querySelector(`#${labelId}`)!.textContent = `${money(spent)} / ${money(target)}`;
+  const status = fillStatus(spent, target);
+  const label = document.querySelector<HTMLElement>(`#${labelId}`)!;
+  const remaining = document.createElement("span");
+  remaining.className = `period-remaining text-${status}`;
+  remaining.textContent = `${percent(remainingPercent(spent, target))} remaining`;
+  const amounts = document.createElement("span");
+  amounts.className = "period-amount";
+  amounts.textContent = ` · ${money(spent)} / ${money(target)}`;
+  label.replaceChildren(remaining, amounts);
 }
 
 function renderSummary(summary: SummaryBreakdown | undefined): void {
@@ -92,6 +105,13 @@ function renderSummary(summary: SummaryBreakdown | undefined): void {
       fill.className = "";
       fill.parentElement?.setAttribute("aria-valuenow", "0");
       document.querySelector(`#${labelId}`)!.textContent = "";
+    }
+    for (const [labelId, letter] of [
+      ["pace-ring-day-label", "D"],
+      ["pace-ring-week-label", "W"],
+      ["pace-ring-month-label", "M"],
+    ] as const) {
+      document.querySelector(`#${labelId}`)!.textContent = letter;
     }
     return;
   }

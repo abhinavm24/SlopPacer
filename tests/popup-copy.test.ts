@@ -22,6 +22,9 @@ describe("concise popup copy", () => {
   });
 
   it("labels the day, week, and month pace rings", () => {
+    expect(popup).toContain('id="pace-ring-day-label"');
+    expect(popup).toContain('id="pace-ring-week-label"');
+    expect(popup).toContain('id="pace-ring-month-label"');
     expect(popup).toContain('class="pace-ring-label pace-ring-label-day">D</span>');
     expect(popup).toContain('class="pace-ring-label pace-ring-label-week">W</span>');
     expect(popup).toContain('class="pace-ring-label pace-ring-label-month">M</span>');
