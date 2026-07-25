@@ -1,7 +1,14 @@
-import { isCollectingActive } from "./collection-session";
 import { providerForHost, sendPageUsage } from "./content-helpers";
 import { parseUsagePage } from "./page-parser";
 import type { ContentMessage, PageUsageResult } from "./types";
+
+// Keep in sync with collection-session COLLECTING_KEY.
+async function isCollectingActive(): Promise<boolean> {
+  const session = chrome.storage?.session;
+  if (!session) return false;
+  const stored = await session.get("slopPacerCollecting");
+  return stored.slopPacerCollecting === true;
+}
 
 function scrape(): PageUsageResult | undefined {
   const provider = providerForHost(location.hostname);
