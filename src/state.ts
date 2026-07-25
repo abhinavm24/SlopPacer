@@ -156,7 +156,11 @@ export async function getState(): Promise<ExtensionState> {
 }
 
 export async function saveState(state: ExtensionState): Promise<void> {
-  await chrome.storage.local.set({ [STORAGE_KEY]: state });
+  const validated = parseExtensionState(state);
+  if (!validated) {
+    throw new Error("Refusing to save invalid extension state.");
+  }
+  await chrome.storage.local.set({ [STORAGE_KEY]: validated });
 }
 
 export async function restoreBackup(value: unknown): Promise<ImportDataResult> {

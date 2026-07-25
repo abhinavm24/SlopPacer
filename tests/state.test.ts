@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../src/backup";
 import { normalizeUsd } from "../src/normalization";
-import { createInitialState, getState, normalizeBudgetUsd, recordSnapshot, restoreBackup, saveSettings } from "../src/state";
+import { createInitialState, getState, normalizeBudgetUsd, recordSnapshot, restoreBackup, saveSettings, saveState } from "../src/state";
 import * as backupModule from "../src/backup";
 
 describe("extension settings", () => {
@@ -56,6 +56,25 @@ describe("extension settings", () => {
     expect(normalizeBudgetUsd(0)).toBe(0);
     expect(normalizeBudgetUsd(1_500)).toBe(1_500);
     expect(() => normalizeBudgetUsd(Number.NaN)).toThrow(/budget/i);
+  });
+
+  it("refuses to persist invalid extension state", async () => {
+    const set = vi.fn();
+    vi.stubGlobal("chrome", {
+      storage: {
+        local: {
+          get: vi.fn(async () => ({ aiUsageMeterState: createInitialState() })),
+          set,
+        },
+      },
+    });
+    const invalid = createInitialState() as unknown as { schemaVersion: number };
+    invalid.schemaVersion = 99;
+
+    await expect(saveState(invalid as ReturnType<typeof createInitialState>)).rejects.toThrow(
+      /invalid extension state/i,
+    );
+    expect(set).not.toHaveBeenCalled();
   });
 
   it("resets invalid stored state with an explicit warning message", async () => {
