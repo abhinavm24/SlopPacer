@@ -11,6 +11,11 @@ const CONTENT_PROVIDER_USAGE_URLS = {
   chatgpt: "https://chatgpt.com/#settings/Usage",
   cursor: "https://cursor.com/dashboard/usage",
 } as const;
+const CONTENT_PROVIDER_LOGIN_PATHS: Record<ProviderId, readonly string[]> = {
+  claude: ["/login"],
+  chatgpt: [],
+  cursor: ["/login"],
+};
 
 function expectedUsageUrl(provider: ProviderId, now = new Date()): URL {
   if (provider !== "cursor") return new URL(CONTENT_PROVIDER_USAGE_URLS[provider]);
@@ -49,6 +54,16 @@ function isContentProviderUsageUrl(provider: ProviderId, candidate: string): boo
   }
 }
 
+function isContentProviderLoginUrl(provider: ProviderId, candidate: string): boolean {
+  try {
+    const actual = new URL(candidate);
+    return actual.origin === expectedUsageUrl(provider).origin
+      && CONTENT_PROVIDER_LOGIN_PATHS[provider].includes(actual.pathname);
+  } catch {
+    return false;
+  }
+}
+
 function unavailable(provider: ProviderId): PageUsageResult {
   return {
     provider,
@@ -58,7 +73,12 @@ function unavailable(provider: ProviderId): PageUsageResult {
 }
 
 function scrape(provider: ProviderId): PageUsageResult {
-  if (!isContentProviderUsageUrl(provider, location.href)) return unavailable(provider);
+  if (
+    !isContentProviderUsageUrl(provider, location.href)
+    && !isContentProviderLoginUrl(provider, location.href)
+  ) {
+    return unavailable(provider);
+  }
   return parseUsagePage(provider, document.body?.innerText ?? "", location.href);
 }
 

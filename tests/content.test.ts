@@ -121,6 +121,36 @@ describe("content usage scraping", () => {
   });
 
   it.each([
+    ["claude", "https://claude.ai/login"],
+    ["cursor", "https://cursor.com/login"],
+  ] as const)("detects a logged-out %s redirect", async (provider, url) => {
+    const { listener } = await loadContent(url, "Sign in to continue");
+
+    await expect(scrape(listener, {
+      type: "SCRAPE_USAGE",
+      provider,
+    })).resolves.toMatchObject({
+      provider,
+      kind: "auth_required",
+    });
+  });
+
+  it("does not treat a non-login path as an authentication redirect", async () => {
+    const { listener } = await loadContent(
+      "https://cursor.com/dashboard/authorization",
+      "Sign in to continue",
+    );
+
+    await expect(scrape(listener, {
+      type: "SCRAPE_USAGE",
+      provider: "cursor",
+    })).resolves.toMatchObject({
+      provider: "cursor",
+      kind: "unavailable",
+    });
+  });
+
+  it.each([
     null,
     { type: "OTHER" },
     { type: "SCRAPE_USAGE", provider: "other" },
