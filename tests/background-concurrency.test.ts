@@ -5,6 +5,7 @@ import type { ProviderId, ProviderState } from "../src/types";
 import "../src/background";
 
 type AlarmListener = (alarm: { name: string }) => void;
+type LifecycleListener = () => void;
 type MessageListener = (
   message: unknown,
   sender: unknown,
@@ -48,12 +49,12 @@ const harness = vi.hoisted(() => {
     exportedAt: "2026-07-19T12:00:00.000Z",
   };
   const pendingImportControls: Array<ReturnType<typeof createTaskControl>> = [];
-  const pendingPageUsageControls: Array<ReturnType<typeof createTaskControl>> = [];
   const pendingRefreshControls: Array<ReturnType<typeof deferred<void>>> = [];
   let alarmListener: AlarmListener | undefined;
+  let installedListener: LifecycleListener | undefined;
   let messageListener: MessageListener | undefined;
+  let startupListener: LifecycleListener | undefined;
   let currentRefreshControl: ReturnType<typeof deferred<void>> | undefined;
-  let lastPersistentWrite = "initial";
   let providersStartedInRefresh = 0;
 
   const collectProvider = vi.fn(async () => {
@@ -72,7 +73,6 @@ const harness = vi.hoisted(() => {
       control.started.resolve(undefined);
       await control.release.promise;
     }
-    lastPersistentWrite = "import";
     return importResult;
   });
   const getState = vi.fn(async () => state);
@@ -81,15 +81,7 @@ const harness = vi.hoisted(() => {
     Object.assign(state.providers[provider], patch);
     return state;
   });
-  const recordSnapshot = vi.fn(async () => {
-    const control = pendingPageUsageControls.shift();
-    if (control) {
-      control.started.resolve(undefined);
-      await control.release.promise;
-      lastPersistentWrite = "page_usage";
-    }
-    return state;
-  });
+  const recordSnapshot = vi.fn(async () => state);
   const alarmCreate = vi.fn(async () => undefined);
   const setBadgeText = vi.fn(async () => undefined);
   const storageSet = vi.fn(async () => undefined);
@@ -119,13 +111,21 @@ const harness = vi.hoisted(() => {
       },
     },
     runtime: {
-      onInstalled: { addListener: vi.fn() },
+      onInstalled: {
+        addListener: vi.fn((listener: LifecycleListener) => {
+          installedListener = listener;
+        }),
+      },
       onMessage: {
         addListener: vi.fn((listener: MessageListener) => {
           messageListener = listener;
         }),
       },
-      onStartup: { addListener: vi.fn() },
+      onStartup: {
+        addListener: vi.fn((listener: LifecycleListener) => {
+          startupListener = listener;
+        }),
+      },
     },
     storage: {
       local: {
@@ -159,11 +159,6 @@ const harness = vi.hoisted(() => {
       pendingImportControls.push(control);
       return control;
     },
-    controlNextPageUsage: () => {
-      const control = createTaskControl();
-      pendingPageUsageControls.push(control);
-      return control;
-    },
     controlNextRefresh: () => {
       const control = deferred<void>();
       pendingRefreshControls.push(control);
@@ -174,40 +169,26 @@ const harness = vi.hoisted(() => {
       if (!alarmListener) throw new Error("Alarm listener was not registered");
       return alarmListener;
     },
+    getInstalledListener: () => {
+      if (!installedListener) throw new Error("Installed listener was not registered");
+      return installedListener;
+    },
     getMessageListener: () => {
       if (!messageListener) throw new Error("Message listener was not registered");
       return messageListener;
     },
+    getStartupListener: () => {
+      if (!startupListener) throw new Error("Startup listener was not registered");
+      return startupListener;
+    },
     getState,
-    getLastPersistentWrite: () => lastPersistentWrite,
     importResult,
-    normalizePageResult: vi.fn(() => ({
-      kind: "success" as const,
-      snapshot: {
-        provider: "claude" as const,
-        capturedAt: "2026-07-19T12:00:00.000Z",
-        cycleStart: "2026-07-01",
-        cycleEnd: "2026-07-31",
-        nativeUnit: "usd" as const,
-        nativeUsed: 10,
-        nativeLimit: 100,
-        budgetUsd: 2_000,
-        actualUsedUsd: 10,
-        equivalentUsedUsd: 10,
-        remainingUsd: 1_990,
-        utilizationPercent: 0.5,
-        source: "page" as const,
-      },
-    })),
     recordSnapshot,
     resetHistory: vi.fn(async () => state),
     resetProviders,
     restoreBackup,
     saveSettings: vi.fn(async () => state),
     saveState,
-    setLastPersistentWrite: (value: string) => {
-      lastPersistentWrite = value;
-    },
     setBadgeText,
     storageSet,
     tabsCreate,
@@ -217,7 +198,6 @@ const harness = vi.hoisted(() => {
 
 vi.mock("../src/collectors", () => ({
   collectProvider: harness.collectProvider,
-  normalizePageResult: harness.normalizePageResult,
 }));
 
 vi.mock("../src/state", () => ({
@@ -244,6 +224,10 @@ async function flushWorkerTasks(): Promise<void> {
 describe("background import coordination", () => {
   afterAll(() => vi.unstubAllGlobals());
 
+  it("initializes the service worker without collecting", () => {
+    expect(harness.collectProvider).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["an unknown discriminant", { type: "DROP_DATA" }],
     ["a malformed payload", { type: "SAVE_SETTINGS", budgets: { claude: 1_000 } }],
@@ -265,6 +249,20 @@ describe("background import coordination", () => {
     mutators.forEach((mutator, index) => {
       expect(mutator).toHaveBeenCalledTimes(callCounts[index]!);
     });
+  });
+
+  it("initializes on install and startup without collecting", async () => {
+    const alarmCount = harness.alarmCreate.mock.calls.length;
+    const collectionCount = harness.collectProvider.mock.calls.length;
+
+    harness.getInstalledListener()();
+    harness.getStartupListener()();
+    await vi.waitFor(() => {
+      expect(harness.alarmCreate.mock.calls.length).toBeGreaterThanOrEqual(alarmCount + 2);
+    });
+    await flushWorkerTasks();
+
+    expect(harness.collectProvider).toHaveBeenCalledTimes(collectionCount);
   });
 
   it("answers GET_STATE while a refresh still holds the serial queue", async () => {
@@ -459,30 +457,6 @@ describe("background import coordination", () => {
     );
     expect(harness.setBadgeText).toHaveBeenCalledWith({ text: "" });
     expect(harness.collectProvider).toHaveBeenCalledTimes(collectionCount);
-  });
-
-  it("imports after an in-flight page usage write so restored state remains authoritative", async () => {
-    const pageUsage = harness.controlNextPageUsage();
-    harness.setLastPersistentWrite("initial");
-    const pageResponse = sendMessage({
-      type: "PAGE_USAGE",
-      result: {
-        provider: "claude",
-        kind: "usage",
-        used: 10,
-        limit: 100,
-        nativeUnit: "usd",
-      },
-    });
-    await pageUsage.started.promise;
-
-    const importResponse = sendMessage({ type: "IMPORT_DATA", backup: {} });
-    await flushWorkerTasks();
-    pageUsage.release.resolve(undefined);
-
-    await expect(pageResponse).resolves.toEqual({ ok: true });
-    await expect(importResponse).resolves.toEqual(harness.importResult);
-    expect(harness.getLastPersistentWrite()).toBe("import");
   });
 
   it("runs a valid import after a rejected refresh", async () => {

@@ -1,6 +1,6 @@
 import { createBackup } from "./backup";
 import { cleanupOrphanTempTabs, isCollectingActive, setCollectingActive } from "./collection-session";
-import { collectProvider, normalizePageResult, type CollectionResult } from "./collectors";
+import { collectProvider, type CollectionResult } from "./collectors";
 import {
   INVALID_EXTENSION_MESSAGE_RESPONSE,
   parseExtensionMessage,
@@ -203,12 +203,6 @@ async function openSignIn(provider: ProviderId): Promise<ExtensionState> {
   });
 }
 
-async function acceptPageUsage(message: Extract<ExtensionMessage, { type: "PAGE_USAGE" }>): Promise<void> {
-  const state = await getState();
-  await applyResult(message.result.provider, normalizePageResult(message.result, state.providers[message.result.provider].budgetUsd), new Date().toISOString());
-  await updateBadge();
-}
-
 async function handleMessage(message: ExtensionMessage): Promise<unknown> {
   switch (message.type) {
     case "GET_STATE":
@@ -234,9 +228,6 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
       });
     case "OPEN_SIGN_IN":
       return openSignIn(message.provider);
-    case "PAGE_USAGE":
-      await stateTasks.run(() => acceptPageUsage(message));
-      return { ok: true };
     case "EXPORT_DATA":
       return createBackup(await getState());
     case "IMPORT_DATA":
@@ -250,8 +241,8 @@ async function handleMessage(message: ExtensionMessage): Promise<unknown> {
   }
 }
 
-chrome.runtime.onInstalled.addListener(() => { void ensureInitialized().then(refreshScheduled); });
-chrome.runtime.onStartup.addListener(() => { void ensureInitialized().then(refreshScheduled); });
+chrome.runtime.onInstalled.addListener(() => { void ensureInitialized(); });
+chrome.runtime.onStartup.addListener(() => { void ensureInitialized(); });
 chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === REFRESH_ALARM) void refreshScheduled(); });
 
 chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {

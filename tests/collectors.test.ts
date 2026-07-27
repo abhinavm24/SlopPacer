@@ -138,8 +138,8 @@ describe("page collectors", () => {
       },
       tabs: {
         query: vi.fn().mockResolvedValue([
-          { id: 1, active: false, lastAccessed: 200 },
-          { id: 2, active: true, lastAccessed: 100 },
+          { id: 1, url: "https://claude.ai/new#settings/usage", active: false, lastAccessed: 200 },
+          { id: 2, url: "https://claude.ai/new#settings/usage", active: true, lastAccessed: 100 },
         ]),
         sendMessage,
         create: vi.fn(),
@@ -153,6 +153,74 @@ describe("page collectors", () => {
       snapshot: { nativeUsed: 120 },
     });
     expect(sendMessage.mock.calls[0]?.[0]).toBe(2);
+  });
+
+  it("ignores a custom-range Cursor tab and opens an exact MTD tab", async () => {
+    const create = vi.fn().mockResolvedValue({ id: 42 });
+    const sendMessage = vi.fn().mockResolvedValue({
+      provider: "cursor",
+      kind: "usage",
+      used: 59,
+      limit: 2_000,
+      nativeUnit: "usd",
+    });
+    vi.stubGlobal("chrome", {
+      ...sessionChrome(),
+      tabs: {
+        query: vi.fn().mockResolvedValue([{
+          id: 7,
+          url: "https://cursor.com/dashboard/usage?from=2026-07-16&to=2026-07-17",
+          active: true,
+        }]),
+        create,
+        sendMessage,
+        remove: vi.fn().mockResolvedValue(undefined),
+        update: vi.fn(),
+      },
+    });
+
+    await collectProvider("cursor", 2_000);
+
+    expect(create).toHaveBeenCalledWith({
+      url: expect.stringMatching(
+        /^https:\/\/cursor\.com\/dashboard\/usage\?from=\d{4}-\d{2}-01&to=\d{4}-\d{2}-\d{2}$/,
+      ),
+      active: false,
+    });
+    expect(sendMessage).not.toHaveBeenCalledWith(7, expect.anything());
+  });
+
+  it("reuses an exact provider Usage tab with a provider-scoped request", async () => {
+    const sendMessage = vi.fn().mockResolvedValue({
+      provider: "claude",
+      kind: "usage",
+      used: 120,
+      limit: 2_000,
+      nativeUnit: "usd",
+    });
+    const create = vi.fn();
+    vi.stubGlobal("chrome", {
+      ...sessionChrome(),
+      tabs: {
+        query: vi.fn().mockResolvedValue([{
+          id: 7,
+          url: "https://claude.ai/new#settings/usage",
+          active: true,
+        }]),
+        create,
+        sendMessage,
+        remove: vi.fn(),
+        update: vi.fn(),
+      },
+    });
+
+    await collectProvider("claude", 2_000);
+
+    expect(sendMessage).toHaveBeenCalledWith(7, {
+      type: "SCRAPE_USAGE",
+      provider: "claude",
+    });
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("tracks and removes temporary tabs", async () => {

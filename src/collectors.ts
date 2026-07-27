@@ -1,6 +1,10 @@
 import { trackTempTab, untrackTempTab } from "./collection-session";
 import { normalizeCredits, normalizeUsd } from "./normalization";
-import { PROVIDERS, providerUsageUrl } from "./providers";
+import {
+  PROVIDERS,
+  isProviderUsageUrl,
+  providerUsageUrl,
+} from "./providers";
 import type { PageUsageResult, ProviderId, ProviderSnapshot } from "./types";
 
 export type CollectionResult =
@@ -40,14 +44,31 @@ function orderTabs(tabs: chrome.tabs.Tab[]): chrome.tabs.Tab[] {
   });
 }
 
+async function scrapeTab(
+  tabId: number,
+  provider: ProviderId,
+  budgetUsd: number,
+): Promise<CollectionResult | undefined> {
+  const result = await chrome.tabs.sendMessage(tabId, {
+    type: "SCRAPE_USAGE",
+    provider,
+  }) as PageUsageResult | undefined;
+  return result && result.kind !== "unavailable"
+    ? pageSnapshot(result, budgetUsd)
+    : undefined;
+}
+
 async function fromOpenPage(provider: ProviderId, budgetUsd: number): Promise<CollectionResult | undefined> {
   const origin = new URL(PROVIDERS[provider].usageUrl).origin;
   const tabs = await chrome.tabs.query({ url: `${origin}/*` });
-  for (const tab of orderTabs(tabs)) {
+  const validTabs = tabs.filter(
+    (tab) => tab.url !== undefined && isProviderUsageUrl(provider, tab.url),
+  );
+  for (const tab of orderTabs(validTabs)) {
     if (!tab.id) continue;
     try {
-      const result = await chrome.tabs.sendMessage(tab.id, { type: "SCRAPE_USAGE" }) as PageUsageResult | undefined;
-      if (result && result.kind !== "unavailable") return pageSnapshot(result, budgetUsd);
+      const result = await scrapeTab(tab.id, provider, budgetUsd);
+      if (result) return result;
     } catch {
       // Older tabs may predate installation; a temporary page can still be used.
     }
@@ -73,8 +94,8 @@ async function fromTemporaryPage(
   try {
     while (Date.now() < deadline) {
       try {
-        const result = await chrome.tabs.sendMessage(tab.id, { type: "SCRAPE_USAGE" }) as PageUsageResult | undefined;
-        if (result && result.kind !== "unavailable") return pageSnapshot(result, budgetUsd);
+        const result = await scrapeTab(tab.id, provider, budgetUsd);
+        if (result) return result;
       } catch {
         // The content script is not ready while the temporary page is loading.
       }
@@ -110,8 +131,4 @@ export async function collectProvider(
     kind: "page_required",
     message: `Open ${PROVIDERS[provider].name} Usage to update its current total.`,
   };
-}
-
-export function normalizePageResult(result: PageUsageResult, budgetUsd: number): CollectionResult {
-  return pageSnapshot(result, budgetUsd);
 }

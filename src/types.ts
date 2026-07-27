@@ -68,4 +68,7 @@ export interface PageUsageResult {
   message?: string;
 }
 
-export type ContentMessage = { type: "SCRAPE_USAGE" };
+export type ContentMessage = {
+  type: "SCRAPE_USAGE";
+  provider: ProviderId;
+};
