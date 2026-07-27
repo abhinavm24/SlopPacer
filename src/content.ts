@@ -16,6 +16,7 @@ const CONTENT_PROVIDER_LOGIN_PATHS: Record<ProviderId, readonly string[]> = {
   chatgpt: [],
   cursor: ["/login"],
 };
+const CURSOR_AUTHENTICATOR_ORIGIN = "https://authenticator.cursor.sh";
 
 function expectedUsageUrl(provider: ProviderId, now = new Date()): URL {
   if (provider !== "cursor") return new URL(CONTENT_PROVIDER_USAGE_URLS[provider]);
@@ -57,6 +58,9 @@ function isContentProviderUsageUrl(provider: ProviderId, candidate: string): boo
 function isContentProviderLoginUrl(provider: ProviderId, candidate: string): boolean {
   try {
     const actual = new URL(candidate);
+    if (provider === "cursor" && actual.origin === CURSOR_AUTHENTICATOR_ORIGIN) {
+      return true;
+    }
     return actual.origin === expectedUsageUrl(provider).origin
       && CONTENT_PROVIDER_LOGIN_PATHS[provider].includes(actual.pathname);
   } catch {

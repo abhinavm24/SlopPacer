@@ -123,6 +123,7 @@ describe("content usage scraping", () => {
   it.each([
     ["claude", "https://claude.ai/login"],
     ["cursor", "https://cursor.com/login"],
+    ["cursor", "https://authenticator.cursor.sh/?returnTo=https%3A%2F%2Fcursor.com%2Fdashboard%2Fusage"],
   ] as const)("detects a logged-out %s redirect", async (provider, url) => {
     const { listener } = await loadContent(url, "Sign in to continue");
 

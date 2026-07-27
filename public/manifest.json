@@ -22,7 +22,12 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://claude.ai/*", "https://chatgpt.com/*", "https://cursor.com/*"],
+      "matches": [
+        "https://claude.ai/*",
+        "https://chatgpt.com/*",
+        "https://cursor.com/*",
+        "https://authenticator.cursor.sh/*"
+      ],
       "js": ["content.js"],
       "run_at": "document_idle"
     }
