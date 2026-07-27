@@ -21,16 +21,6 @@ describe("extension message protocol", () => {
       allowScheduledCursorFocus: true,
     },
     { type: "OPEN_SIGN_IN", provider: "claude" },
-    {
-      type: "PAGE_USAGE",
-      result: {
-        provider: "chatgpt",
-        kind: "usage",
-        used: 20,
-        limit: 100,
-        nativeUnit: "usd",
-      },
-    },
     { type: "EXPORT_DATA" },
     { type: "IMPORT_DATA", backup: null },
     { type: "RESET_HISTORY" },
@@ -46,7 +36,13 @@ describe("extension message protocol", () => {
     { type: "IMPORT_DATA" },
     {
       type: "PAGE_USAGE",
-      result: { provider: "claude", kind: "usage", used: "many" },
+      result: {
+        provider: "claude",
+        kind: "usage",
+        used: 10,
+        limit: 100,
+        nativeUnit: "usd",
+      },
     },
   ])("rejects malformed request data", (message) => {
     expect(parseExtensionMessage(message)).toEqual({ ok: false });
@@ -55,10 +51,6 @@ describe("extension message protocol", () => {
   it("maps request types to their response types", () => {
     expectTypeOf<ExtensionResponse<{ type: "GET_STATE" }>>()
       .toEqualTypeOf<ExtensionState>();
-    expectTypeOf<ExtensionResponse<{ type: "PAGE_USAGE"; result: {
-      provider: "claude";
-      kind: "auth_required";
-    } }>>().toEqualTypeOf<{ ok: true }>();
   });
 });
 

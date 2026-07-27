@@ -9,15 +9,6 @@ import { PROVIDER_IDS, type ExtensionState } from "./types";
 const finiteNumber = z.number().finite();
 const providerIdSchema = z.enum(PROVIDER_IDS);
 
-const pageUsageResultSchema = z.strictObject({
-  provider: providerIdSchema,
-  kind: z.enum(["usage", "auth_required", "unavailable"]),
-  used: finiteNumber.optional(),
-  limit: finiteNumber.optional(),
-  nativeUnit: z.enum(["usd", "credits"]).optional(),
-  message: z.string().optional(),
-});
-
 export const extensionMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("GET_STATE") }),
   z.strictObject({ type: z.literal("GET_RUNTIME_STATUS") }),
@@ -36,10 +27,6 @@ export const extensionMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("OPEN_SIGN_IN"),
     provider: providerIdSchema,
-  }),
-  z.strictObject({
-    type: z.literal("PAGE_USAGE"),
-    result: pageUsageResultSchema,
   }),
   z.strictObject({ type: z.literal("EXPORT_DATA") }),
   z.strictObject({
@@ -76,7 +63,6 @@ export interface ExtensionResponseByType {
   REFRESH_ALL: ExtensionState;
   SAVE_SETTINGS: ExtensionState;
   OPEN_SIGN_IN: ExtensionState;
-  PAGE_USAGE: { ok: true };
   EXPORT_DATA: BackupFileV1;
   IMPORT_DATA: ImportDataResult;
   RESET_HISTORY: ExtensionState;

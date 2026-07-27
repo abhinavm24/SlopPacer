@@ -83,7 +83,6 @@ const harness = vi.hoisted(() => {
 
 vi.mock("../src/collectors", () => ({
   collectProvider: harness.collectProvider,
-  normalizePageResult: vi.fn(),
 }));
 
 function sendMessage(message: unknown): Promise<unknown> {
