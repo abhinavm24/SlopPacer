@@ -87,6 +87,7 @@ async function applyResult(
     && prior.lastAttemptAt
     && Date.parse(attemptedAt) - Date.parse(prior.lastAttemptAt) < AUTH_PROMPT_COOLDOWN_MS
   ) {
+    await updateProvider(provider, { status: "auth_required" });
     return;
   }
   const current = (await getState()).providers[provider];

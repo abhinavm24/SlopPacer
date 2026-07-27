@@ -342,7 +342,7 @@ describe("background import coordination", () => {
     });
   });
 
-  it("skips repeated auth_required updates within the cooldown window", async () => {
+  it("restores auth_required status within the cooldown window", async () => {
     harness.resetProviders();
     harness.updateProvider.mockClear();
     harness.collectProvider.mockClear();
@@ -381,9 +381,8 @@ describe("background import coordination", () => {
     });
 
     const newCalls = harness.updateProvider.mock.calls.slice(callsAfterFirst);
-    expect(newCalls.some(([provider, patch]) => (
-      provider === "claude" && patch.status === "auth_required"
-    ))).toBe(false);
+    expect(harness.importResult.state.providers.claude.status).toBe("auth_required");
+    expect(newCalls).toContainEqual(["claude", { status: "auth_required" }]);
   });
 
   it("serializes import between an active refresh and its queued visible refresh", async () => {
@@ -441,6 +440,7 @@ describe("background import coordination", () => {
   });
 
   it("keeps a completed restore successful when alarm and badge updates fail", async () => {
+    harness.resetProviders();
     const collectionCount = harness.collectProvider.mock.calls.length;
     const imported = harness.controlNextImport();
     harness.alarmCreate.mockRejectedValueOnce(new Error("Alarm unavailable"));

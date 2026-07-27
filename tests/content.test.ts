@@ -102,6 +102,55 @@ describe("content usage scraping", () => {
     });
   });
 
+  it("answers SCRAPE_USAGE for the current month-to-date Cursor range", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 6, 17, 12));
+    const { listener } = await loadContent(
+      "https://cursor.com/dashboard/usage?from=2026-07-01&to=2026-07-17",
+      "Your monthly usage $57.06 / $2,000",
+    );
+
+    await expect(scrape(listener, {
+      type: "SCRAPE_USAGE",
+      provider: "cursor",
+    })).resolves.toMatchObject({
+      provider: "cursor",
+      kind: "usage",
+      used: 57.06,
+    });
+  });
+
+  it.each([
+    ["claude", "https://claude.ai/login"],
+    ["cursor", "https://cursor.com/login"],
+    ["cursor", "https://authenticator.cursor.sh/?returnTo=https%3A%2F%2Fcursor.com%2Fdashboard%2Fusage"],
+  ] as const)("detects a logged-out %s redirect", async (provider, url) => {
+    const { listener } = await loadContent(url, "Sign in to continue");
+
+    await expect(scrape(listener, {
+      type: "SCRAPE_USAGE",
+      provider,
+    })).resolves.toMatchObject({
+      provider,
+      kind: "auth_required",
+    });
+  });
+
+  it("does not treat a non-login path as an authentication redirect", async () => {
+    const { listener } = await loadContent(
+      "https://cursor.com/dashboard/authorization",
+      "Sign in to continue",
+    );
+
+    await expect(scrape(listener, {
+      type: "SCRAPE_USAGE",
+      provider: "cursor",
+    })).resolves.toMatchObject({
+      provider: "cursor",
+      kind: "unavailable",
+    });
+  });
+
   it.each([
     null,
     { type: "OTHER" },
