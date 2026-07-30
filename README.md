@@ -16,18 +16,34 @@ remaining budget (left). The extension includes rendered Usage-page collectors,
 local daily history, session recovery, export/import/reset controls, and in-popup
 Overview, History, Settings, and How It Works views.
 
+## Install
+
+Download the latest ZIP from [GitHub Releases](https://github.com/abhinavm24/SlopPacer/releases), unzip it, and load the extracted folder as an unpacked extension from `chrome://extensions` or `edge://extensions`.
+
+The release ZIP already contains the built extension, so nobody needs to run a compile step locally just to install it.
+
 ## Development
 
-Requirements: Node.js 22+ and pnpm 11+.
+Requirement: Bun 1.3.14.
 
 ```bash
-pnpm install
-pnpm test
-pnpm build
+bun install
+bun run test
+bun run build
 ```
 
-Load `dist/` as an unpacked extension from `chrome://extensions` or
-`edge://extensions` with Developer mode enabled.
+After building locally, load `dist/` as an unpacked extension from
+`chrome://extensions` or `edge://extensions` with Developer mode enabled.
+
+## Releasing
+
+Update the matching versions in `package.json` and `public/manifest.json`, commit and push the change to `main`, then run:
+
+```bash
+make release
+```
+
+The command requires a clean `main` branch synchronized with `origin/main`. It installs locked dependencies, tests, builds, packages, creates the matching `v<version>` tag, and pushes the tag. GitHub Actions then publishes the ready-to-load ZIP on GitHub Releases.
 
 ## Privacy model
 
