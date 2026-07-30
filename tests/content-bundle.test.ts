@@ -10,7 +10,7 @@ const contentBundle = new URL("../dist/content.js", import.meta.url);
 
 describe("content script bundle", () => {
   it("is a standalone classic script", async () => {
-    await execFileAsync("npm", ["run", "build"], {
+    await execFileAsync("bun", ["run", "build"], {
       cwd: projectRoot,
     });
 
