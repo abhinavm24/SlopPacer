@@ -1,4 +1,5 @@
 import { parseUsagePage } from "./page-parser";
+import { parseCursorDailyUsage } from "./cursor-chart";
 import {
   type ContentMessage,
   type PageUsageResult,
@@ -83,7 +84,17 @@ function scrape(provider: ProviderId): PageUsageResult {
   ) {
     return unavailable(provider);
   }
-  return parseUsagePage(provider, document.body?.innerText ?? "", location.href);
+  const result = parseUsagePage(provider, document.body?.innerText ?? "", location.href);
+  if (provider !== "cursor" || result.kind !== "usage") return result;
+
+  const dailyUsage = parseCursorDailyUsage(document, location.href);
+  return dailyUsage
+    ? { ...result, dailyUsage }
+    : {
+      provider,
+      kind: "unavailable",
+      message: "Wait for Cursor's daily usage chart to finish loading.",
+    };
 }
 
 function isContentMessage(value: unknown): value is ContentMessage {

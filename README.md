@@ -62,8 +62,11 @@ The command requires a clean `main` branch synchronized with `origin/main`. It i
 
 ## Provider behavior
 
-- Claude, ChatGPT, and Cursor all read normalized totals from their rendered Usage pages.
-  Private JSON endpoints, bearer tokens, and provider-specific API authentication are
+- Claude and ChatGPT read normalized totals from their rendered Usage pages. Cursor
+  additionally reads its rendered cumulative-spend chart and converts it into exact
+  daily buckets; those daily values, rather than changes in the headline total, drive
+  Cursor history and its current total.
+- Private JSON endpoints, bearer tokens, and provider-specific API authentication are
   never inspected or stored.
 - If a session expires, the last successful value remains visible and is marked stale.
   Use **Sign in**, finish authentication on the official provider page, and refresh.

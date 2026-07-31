@@ -202,7 +202,32 @@ function enumerateDates(start: string, end: string): string[] {
   return dates;
 }
 
-export async function recordSnapshot(snapshot: ProviderSnapshot): Promise<ExtensionState> {
+function authoritativeHistory(
+  snapshot: ProviderSnapshot,
+  dailyUsage: DailyUsage[] | undefined,
+): DailyUsage[] | undefined {
+  if (!dailyUsage?.length) return undefined;
+
+  const dates = new Set<string>();
+  const valid = dailyUsage.every((item) => {
+    const isValid = /^\d{4}-\d{2}-\d{2}$/.test(item.date)
+      && item.date >= snapshot.cycleStart
+      && item.date <= snapshot.cycleEnd
+      && !dates.has(item.date)
+      && Number.isFinite(item.equivalentUsedUsd)
+      && item.equivalentUsedUsd >= 0
+      && (item.actualUsedUsd === undefined || (Number.isFinite(item.actualUsedUsd) && item.actualUsedUsd >= 0))
+      && (item.nativeUsed === undefined || (Number.isFinite(item.nativeUsed) && item.nativeUsed >= 0));
+    dates.add(item.date);
+    return isValid;
+  });
+  return valid ? [...dailyUsage].sort((a, b) => a.date.localeCompare(b.date)) : undefined;
+}
+
+export async function recordSnapshot(
+  snapshot: ProviderSnapshot,
+  dailyUsage?: DailyUsage[],
+): Promise<ExtensionState> {
   const state = await getState();
   const provider = state.providers[snapshot.provider];
   const date = snapshot.capturedAt.slice(0, 10);
@@ -212,9 +237,17 @@ export async function recordSnapshot(snapshot: ProviderSnapshot): Promise<Extens
     (item) => item.date >= snapshot.cycleStart && item.date <= date,
   );
   const spreadDates = enumerateDates(snapshot.cycleStart, date);
+  const authoritative = authoritativeHistory(snapshot, dailyUsage);
 
   let history: DailyUsage[];
-  if (!sameCycle && !hasCycleHistory && spreadDates.length > 1 && snapshot.equivalentUsedUsd > 0) {
+  if (authoritative) {
+    history = [
+      ...provider.history.filter(
+        (item) => item.date < snapshot.cycleStart || item.date > snapshot.cycleEnd,
+      ),
+      ...authoritative,
+    ];
+  } else if (!sameCycle && !hasCycleHistory && spreadDates.length > 1 && snapshot.equivalentUsedUsd > 0) {
     // First reading for this cycle with no recorded days yet: spread the captured
     // month-to-date evenly across every elapsed day instead of dumping the whole
     // month's spend onto the capture day. Later same-cycle captures fall through to

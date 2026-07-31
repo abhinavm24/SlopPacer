@@ -71,6 +71,12 @@ categories/models, and paginated usage events. Requests use team/user identifier
 UTC millisecond boundaries. Discover identifiers from the authenticated session rather
 than hardcoding them.
 
+The implemented collector does not replay these requests or inspect their short-lived
+authentication. It opens the exact month-to-date Usage URL, waits for Cursor's rendered
+Highcharts cumulative-spend SVG, converts the top stacked-area edge back into cents, and
+differences consecutive cumulative points into daily spend. The rendered daily sum is
+authoritative over the occasionally unstable monthly headline.
+
 ## Authentication recovery contract
 
 1. An adapter returns `auth_required` on `401`, `403`, or a verified login redirect.

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectProvider } from "../src/collectors";
+import { providerUsageUrl } from "../src/providers";
 
 function sessionChrome(extra: Record<string, unknown> = {}) {
   return {
@@ -75,6 +76,48 @@ describe("page collectors", () => {
       snapshot: { provider: "cursor", nativeUsed: 58 },
     });
     expect(remove).toHaveBeenCalledWith(42);
+  });
+
+  it("uses Cursor's rendered daily buckets instead of an unstable headline total", async () => {
+    vi.stubGlobal("chrome", {
+      ...sessionChrome(),
+      tabs: {
+        query: vi.fn().mockResolvedValue([{
+          id: 7,
+          url: providerUsageUrl("cursor"),
+          active: true,
+        }]),
+        sendMessage: vi.fn().mockResolvedValue({
+          provider: "cursor",
+          kind: "usage",
+          used: 0,
+          limit: 2_000,
+          nativeUnit: "usd",
+          dailyUsage: [
+            { date: "2026-07-01", usedUsd: 10 },
+            { date: "2026-07-02", usedUsd: 15.5 },
+          ],
+        }),
+        create: vi.fn(),
+        remove: vi.fn(),
+        update: vi.fn(),
+      },
+    });
+
+    await expect(collectProvider("cursor", 2_000)).resolves.toMatchObject({
+      kind: "success",
+      snapshot: {
+        provider: "cursor",
+        nativeUsed: 25.5,
+        actualUsedUsd: 25.5,
+        cycleStart: "2026-07-01",
+        cycleEnd: "2026-07-31",
+      },
+      dailyUsage: [
+        { date: "2026-07-01", equivalentUsedUsd: 10, actualUsedUsd: 10, nativeUsed: 10 },
+        { date: "2026-07-02", equivalentUsedUsd: 15.5, actualUsedUsd: 15.5, nativeUsed: 15.5 },
+      ],
+    });
   });
 
   it("opens Cursor visibly so its dashboard fetches usage data", async () => {

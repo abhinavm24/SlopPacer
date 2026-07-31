@@ -25,6 +25,7 @@ describe("content usage scraping", () => {
   }> {
     let listener: ContentListener | undefined;
     const sendMessage = vi.fn();
+    document.body.replaceChildren();
     vi.stubGlobal("location", {
       href: url,
     });
@@ -45,6 +46,20 @@ describe("content usage scraping", () => {
 
     await import("../src/content");
     return { listener: listener!, sendMessage };
+  }
+
+  function installCursorChart(cumulativeUsd: number[]): void {
+    const path = cumulativeUsd
+      .map((value, index) => `${index === 0 ? "M" : "L"} ${index * 10} ${100 - value}`)
+      .join(" ");
+    document.body.insertAdjacentHTML("beforeend", `
+      <svg class="highcharts-root">
+        <text>Cumulative Spend</text>
+        <rect class="highcharts-plot-background" height="100"></rect>
+        <g class="highcharts-yaxis-labels"><text>$0</text><text>$100</text></g>
+        <g class="highcharts-series"><path class="highcharts-graph" d="${path}"></path></g>
+      </svg>
+    `);
   }
 
   async function scrape(
@@ -109,6 +124,9 @@ describe("content usage scraping", () => {
       "https://cursor.com/dashboard/usage?from=2026-07-01&to=2026-07-17",
       "Your monthly usage $57.06 / $2,000",
     );
+    installCursorChart([
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 57.06,
+    ]);
 
     await expect(scrape(listener, {
       type: "SCRAPE_USAGE",
@@ -117,6 +135,27 @@ describe("content usage scraping", () => {
       provider: "cursor",
       kind: "usage",
       used: 57.06,
+      dailyUsage: expect.arrayContaining([
+        { date: "2026-07-17", usedUsd: 57.06 },
+      ]),
+    });
+  });
+
+  it("waits for Cursor's rendered daily chart", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 6, 17, 12));
+    const { listener } = await loadContent(
+      "https://cursor.com/dashboard/usage?from=2026-07-01&to=2026-07-17",
+      "Your monthly usage $57.06 / $2,000",
+    );
+
+    await expect(scrape(listener, {
+      type: "SCRAPE_USAGE",
+      provider: "cursor",
+    })).resolves.toMatchObject({
+      provider: "cursor",
+      kind: "unavailable",
+      message: expect.stringContaining("daily usage chart"),
     });
   });
 

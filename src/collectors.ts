@@ -5,10 +5,10 @@ import {
   isProviderUsageUrl,
   providerUsageUrl,
 } from "./providers";
-import type { PageUsageResult, ProviderId, ProviderSnapshot } from "./types";
+import type { DailyUsage, PageUsageResult, ProviderId, ProviderSnapshot } from "./types";
 
 export type CollectionResult =
-  | { kind: "success"; snapshot: ProviderSnapshot }
+  | { kind: "success"; snapshot: ProviderSnapshot; dailyUsage?: DailyUsage[] }
   | { kind: "auth_required"; message: string }
   | { kind: "page_required" | "retryable_error" | "error"; message: string };
 
@@ -24,17 +24,40 @@ function cycle(now = new Date()): { start: string; end: string } {
   };
 }
 
+function cycleForDailyUsage(date: string): { start: string; end: string } | undefined {
+  const match = date.match(/^(\d{4})-(\d{2})-\d{2}$/);
+  if (!match?.[1] || !match[2]) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!Number.isInteger(year) || month < 1 || month > 12) return undefined;
+  return {
+    start: `${match[1]}-${match[2]}-01`,
+    end: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10),
+  };
+}
+
 function pageSnapshot(result: PageUsageResult, budgetUsd: number): CollectionResult {
   if (result.kind === "auth_required") return { kind: "auth_required", message: result.message ?? "Sign in required." };
   if (result.kind !== "usage" || result.used === undefined || result.limit === undefined || !result.nativeUnit) {
     return { kind: "error", message: result.message ?? "Usage values were not found on the page." };
   }
   const now = new Date().toISOString();
-  const current = cycle();
+  const dailyUsage = result.dailyUsage?.map(({ date, usedUsd }) => ({
+    date,
+    equivalentUsedUsd: usedUsd,
+    actualUsedUsd: usedUsd,
+    nativeUsed: usedUsd,
+  }));
+  const used = dailyUsage?.length
+    ? Math.round(dailyUsage.reduce((sum, item) => sum + item.equivalentUsedUsd, 0) * 100) / 100
+    : result.used;
+  const current = dailyUsage?.[0]
+    ? cycleForDailyUsage(dailyUsage[0].date) ?? cycle()
+    : cycle();
   const snapshot = result.nativeUnit === "credits"
-    ? normalizeCredits(result.provider, result.used, result.limit, budgetUsd, now, current.start, current.end, "page")
-    : normalizeUsd(result.provider, result.used, result.limit || budgetUsd, now, current.start, current.end, "page");
-  return { kind: "success", snapshot };
+    ? normalizeCredits(result.provider, used, result.limit, budgetUsd, now, current.start, current.end, "page")
+    : normalizeUsd(result.provider, used, result.limit || budgetUsd, now, current.start, current.end, "page");
+  return { kind: "success", snapshot, ...(dailyUsage?.length ? { dailyUsage } : {}) };
 }
 
 function orderTabs(tabs: chrome.tabs.Tab[]): chrome.tabs.Tab[] {

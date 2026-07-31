@@ -76,7 +76,7 @@ async function applyResult(
   beforeRefresh?: ProviderState,
 ): Promise<void> {
   if (result.kind === "success") {
-    await recordSnapshot(result.snapshot);
+    await recordSnapshot(result.snapshot, result.dailyUsage);
     return;
   }
   const prior = beforeRefresh ?? (await getState()).providers[provider];

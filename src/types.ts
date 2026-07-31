@@ -65,7 +65,13 @@ export interface PageUsageResult {
   used?: number;
   limit?: number;
   nativeUnit?: "usd" | "credits";
+  dailyUsage?: PageDailyUsage[];
   message?: string;
+}
+
+export interface PageDailyUsage {
+  date: string;
+  usedUsd: number;
 }
 
 export type ContentMessage = {

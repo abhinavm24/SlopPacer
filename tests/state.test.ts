@@ -297,6 +297,27 @@ describe("recordSnapshot first capture", () => {
     expect(today.equivalentUsedUsd).toBeGreaterThanOrEqual(0);
     expect(today.equivalentUsedUsd).toBeCloseTo(0);
   });
+
+  it("replaces inferred cycle days with authoritative rendered daily usage", async () => {
+    stubStorage();
+    await recordSnapshot(
+      normalizeUsd("cursor", 100, 2_000, "2026-07-03T09:00:00.000Z", "2026-07-01", "2026-07-31", "page"),
+    );
+    const state = await recordSnapshot(
+      normalizeUsd("cursor", 100, 2_000, "2026-07-03T15:00:00.000Z", "2026-07-01", "2026-07-31", "page"),
+      [
+        { date: "2026-07-01", equivalentUsedUsd: 10, actualUsedUsd: 10, nativeUsed: 10 },
+        { date: "2026-07-02", equivalentUsedUsd: 25, actualUsedUsd: 25, nativeUsed: 25 },
+        { date: "2026-07-03", equivalentUsedUsd: 65, actualUsedUsd: 65, nativeUsed: 65 },
+      ],
+    );
+
+    expect(state.providers.cursor.history).toEqual([
+      { date: "2026-07-01", equivalentUsedUsd: 10, actualUsedUsd: 10, nativeUsed: 10 },
+      { date: "2026-07-02", equivalentUsedUsd: 25, actualUsedUsd: 25, nativeUsed: 25 },
+      { date: "2026-07-03", equivalentUsedUsd: 65, actualUsedUsd: 65, nativeUsed: 65 },
+    ]);
+  });
 });
 
 describe("backup restore", () => {
